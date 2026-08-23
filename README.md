@@ -5,12 +5,84 @@ the hosted ContextDB API. These public clients cover memory writes, recall,
 read-your-writes consistency, action decisions, confirmations, execution
 receipts, verifiable deletion, and durable asynchronous memory formation.
 
-The repository contains transport code and the strict OpenAPI contract only.
-The multi-tenant server, managed sources, operations, billing, and enterprise
-control plane remain private.
+The repository contains transport clients, strict OpenAPI contracts, the
+Memory CI CLI, starter kits, tests, and docs. The multi-tenant server, managed
+sources, operations, billing, and enterprise control plane remain private.
 
 The binding placement rule is documented in
 [PUBLIC_BOUNDARY.md](PUBLIC_BOUNDARY.md) and checked in CI.
+
+## Memory CI
+
+Run a hosted memory evaluation suite in CI and fail the job when behavior
+regresses.
+
+```bash
+pip install contextdb-memory-ci==0.1.0a1
+
+contextdb-memory-ci run \
+  --project-id "$CONTEXTDB_PROJECT_ID" \
+  --suite-id "$CONTEXTDB_EVAL_SUITE_ID" \
+  --json-output memory-ci.json \
+  --junit-output memory-ci.xml
+```
+
+Set `CONTEXTDB_EVAL_TOKEN` to a `cbe_` evaluation token stored as a CI secret.
+The CLI starts one run, polls until terminal, and then writes requested safe
+exports atomically. Omit `--baseline-run-id` to use the suite's pinned
+baseline. A passed run with no baseline exits `2` unless
+`--allow-no-baseline` is set.
+
+Use it in a GitHub Actions shell step without a reusable action:
+
+```yaml
+- name: Run ContextDB Memory CI
+  shell: bash
+  env:
+    CONTEXTDB_EVAL_TOKEN: ${{ secrets.CONTEXTDB_EVAL_TOKEN }}
+    CONTEXTDB_PROJECT_ID: ${{ vars.CONTEXTDB_PROJECT_ID }}
+    CONTEXTDB_EVAL_SUITE_ID: ${{ vars.CONTEXTDB_EVAL_SUITE_ID }}
+  run: |
+    python -m pip install contextdb-memory-ci==0.1.0a1
+    contextdb-memory-ci run \
+      --github-summary \
+      --json-output memory-ci.json \
+      --junit-output memory-ci.xml
+```
+
+Configuration can come from command options or these environment variables:
+
+- `CONTEXTDB_EVAL_TOKEN`: required `cbe_` evaluation token
+- `CONTEXTDB_PROJECT_ID`: required project ID
+- `CONTEXTDB_EVAL_SUITE_ID`: required suite ID
+- `CONTEXTDB_EVALS_BASE_URL`: optional API base URL
+- `CONTEXTDB_EVAL_IDEMPOTENCY_KEY`: optional stable retry key
+
+When no idempotency key is supplied, GitHub run ID, run attempt, and suite ID
+produce a stable key. Outside GitHub, the CLI prints a generated local key so
+the same run can be retried safely.
+
+Exit codes are intentionally small:
+
+- `0`: passed and unchanged, or passed without a baseline when explicitly
+  allowed
+- `1`: failed behavior or a regression
+- `2`: operational error, cancellation, timeout, malformed response, or no
+  baseline by default
+
+Safe status contains only opaque IDs, aggregate counts and progress, bounded
+limits, timestamps, regression state, and a machine terminal reason. JSON and
+JUnit exports are content-free. The CLI does not print tokens, case names,
+queries, assertions, memory content, or raw failures. HTTP `5xx` responses are
+operational failures, never behavioral regressions.
+
+Memory CI is Hosted Alpha. There is no public availability SLA, and run or
+export retention may be bounded. This repository contains the public
+transport, schemas, CLI, tests, and docs only. Hosted execution, queueing,
+authentication, token issuance, and tenancy remain private.
+
+Learn more at [contextdb.ai/evals](https://contextdb.ai/evals) and in the
+[ContextDB documentation](https://contextdb.ai/docs).
 
 ## Python
 
@@ -90,8 +162,9 @@ framework references.
 
 ## Contract
 
-`openapi/v1alpha.yaml` is the strict API contract consumed by both clients.
-Server implementation code is intentionally absent.
+`openapi/v1alpha.yaml` is the strict memory data-plane contract consumed by
+the Python and TypeScript clients. `openapi/evals-v1.yaml` is the separate
+Memory CI contract. Server implementation code is intentionally absent.
 
 ## What can you build with ContextDB Cloud?
 
