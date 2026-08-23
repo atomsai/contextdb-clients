@@ -1,0 +1,23 @@
+name: ContextDB Memory CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  memory-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run ContextDB Memory CI
+        uses: atomsai/contextdb-clients@memory-ci-action-v0.1.0
+        with:
+          token: ${{ secrets.CONTEXTDB_EVAL_TOKEN }}
+          project-id: ${{ vars.CONTEXTDB_PROJECT_ID }}
+          suite-id: ${{ vars.CONTEXTDB_EVAL_SUITE_ID }}
+          timeout-seconds: "1800"
+          poll-interval: "2"
+          allow-no-baseline: "false"
+          # The Action uploads its JSON and JUnit exports after every CLI result.
+          upload-artifacts: "true"

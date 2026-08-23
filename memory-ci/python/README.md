@@ -3,6 +3,30 @@
 Run a hosted Memory CI suite from any CI shell and fail the job when memory
 behavior regresses.
 
+Memory CI is **Hosted Alpha**. This package is `0.1.0a1`, the reusable GitHub
+Action tag is `0.1.0`, and there is no availability SLA.
+
+## GitHub Actions (recommended)
+
+```yaml
+- name: Run ContextDB Memory CI
+  uses: atomsai/contextdb-clients@memory-ci-action-v0.1.0
+  with:
+    token: ${{ secrets.CONTEXTDB_EVAL_TOKEN }}
+    project-id: ${{ vars.CONTEXTDB_PROJECT_ID }}
+    suite-id: ${{ vars.CONTEXTDB_EVAL_SUITE_ID }}
+    upload-artifacts: "true"
+```
+
+The Action pins this package version, writes a safe GitHub summary, and uploads
+content-free JSON and JUnit exports after every CLI result. See the
+[Action guide](../action/README.md) and
+[example workflow](../action/examples/github-actions.yml).
+
+## Raw CLI
+
+Use the CLI directly in other CI systems or when you need a custom shell step:
+
 ```bash
 pip install contextdb-memory-ci==0.1.0a1
 
@@ -41,28 +65,8 @@ raw failures, or case details.
 - Before releasing a voice or support agent, confirm the same memory cases
   still produce the expected `act`, `ask`, or `abstain` result.
 
-## GitHub Actions shell step
-
-```yaml
-- name: Run ContextDB Memory CI
-  shell: bash
-  env:
-    CONTEXTDB_EVAL_TOKEN: ${{ secrets.CONTEXTDB_EVAL_TOKEN }}
-    CONTEXTDB_PROJECT_ID: ${{ vars.CONTEXTDB_PROJECT_ID }}
-    CONTEXTDB_EVAL_SUITE_ID: ${{ vars.CONTEXTDB_EVAL_SUITE_ID }}
-  run: |
-    python -m pip install contextdb-memory-ci==0.1.0a1
-    contextdb-memory-ci run \
-      --github-summary \
-      --junit-output memory-ci.xml
-```
-
-This is a normal shell step. The reusable ContextDB GitHub Action is not part
-of the first alpha release.
-
-Memory CI is Hosted Alpha. There is no availability SLA. Run and export
-retention can be bounded, and service failures exit `2` rather than being
-reported as behavioral regressions.
+Run and export retention can be bounded, and service failures exit `2` rather
+than being reported as behavioral regressions.
 
 ## Frequently asked questions
 
