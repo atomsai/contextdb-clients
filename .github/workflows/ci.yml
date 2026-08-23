@@ -19,6 +19,25 @@ jobs:
       - run: pytest python/tests -q
       - run: python -m build python
 
+  memory-ci-python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: memory-ci/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: memory-ci/python/pyproject.toml
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev]"
+      - run: python -m compileall -q contextdb_memory_ci
+      - run: pytest tests -q
+      - run: mypy contextdb_memory_ci
+      - run: python -m build .
+
   typescript:
     runs-on: ubuntu-latest
     defaults:
@@ -105,3 +124,4 @@ jobs:
         with:
           node-version: "22"
       - run: npx --yes @redocly/cli lint openapi/v1alpha.yaml
+      - run: npx --yes @redocly/cli lint openapi/evals-v1.yaml

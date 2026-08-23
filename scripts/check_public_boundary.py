@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOTS = (
     ROOT / "python" / "contextdb_cloud_client",
+    ROOT / "memory-ci" / "python" / "contextdb_memory_ci",
     ROOT / "typescript" / "src",
     ROOT / "starters",
 )
@@ -19,6 +20,22 @@ FORBIDDEN = {
     "PlaneStore",
     "contextdb_cloud.gateway",
     "contextdb_cloud.console_api",
+    "EvalRunWorker",
+    "EvaluationRunWorker",
+    "EvalRunStore",
+    "EvalQueue",
+    "EvalLease",
+    "EvaluationTokenMinter",
+    "EvaluationTokenVerifier",
+    "TenantResolver",
+    "TestbenchSuiteRunner",
+    "SuiteExecutionLimits",
+    "SuiteIdempotencyConflictError",
+    "eval_automation_principal",
+    "safe_suite_run_status",
+    "export_suite_run_json",
+    "contextdb_cloud.testbench",
+    "contextdb_cloud.evals",
 }
 
 
