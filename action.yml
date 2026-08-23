@@ -1,0 +1,96 @@
+name: ContextDB Memory CI
+description: Run a hosted ContextDB Memory CI suite from GitHub Actions
+author: Atoms AI
+
+inputs:
+  token:
+    description: Project-bound ContextDB evaluation token
+    required: true
+  project-id:
+    description: ContextDB project ID
+    required: true
+  suite-id:
+    description: ContextDB Memory CI suite ID
+    required: true
+  baseline-run-id:
+    description: Explicit baseline run ID; omit to use the suite's pinned baseline
+    required: false
+  idempotency-key:
+    description: Stable key for safely retrying the same run
+    required: false
+  timeout-seconds:
+    description: Overall polling timeout in seconds
+    required: false
+    default: "1800"
+  poll-interval:
+    description: Seconds between status requests
+    required: false
+    default: "2"
+  allow-no-baseline:
+    description: Allow a passed run without a baseline to succeed
+    required: false
+    default: "false"
+  upload-artifacts:
+    description: Upload the content-free JSON and JUnit exports
+    required: false
+    default: "true"
+
+outputs:
+  exit-code:
+    description: Memory CI result code (0 passed, 1 behavioral failure, 2 operational failure)
+    value: ${{ steps.run-memory-ci.outputs.exit-code }}
+  json-path:
+    description: Path to the requested JSON export
+    value: ${{ steps.run-memory-ci.outputs.json-path }}
+  junit-path:
+    description: Path to the requested JUnit export
+    value: ${{ steps.run-memory-ci.outputs.junit-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install ContextDB Memory CI
+      shell: bash
+      run: python -m pip install contextdb-memory-ci==0.1.0a1
+
+    - name: Run ContextDB Memory CI
+      id: run-memory-ci
+      shell: bash
+      env:
+        CONTEXTDB_ACTION_PATH: ${{ github.action_path }}
+        CONTEXTDB_EVAL_TOKEN: ${{ inputs.token }}
+        CONTEXTDB_ACTION_PROJECT_ID: ${{ inputs.project-id }}
+        CONTEXTDB_ACTION_SUITE_ID: ${{ inputs.suite-id }}
+        CONTEXTDB_ACTION_BASELINE_RUN_ID: ${{ inputs.baseline-run-id }}
+        CONTEXTDB_ACTION_IDEMPOTENCY_KEY: ${{ inputs.idempotency-key }}
+        CONTEXTDB_ACTION_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+        CONTEXTDB_ACTION_POLL_INTERVAL: ${{ inputs.poll-interval }}
+        CONTEXTDB_ACTION_ALLOW_NO_BASELINE: ${{ inputs.allow-no-baseline }}
+      run: bash "$CONTEXTDB_ACTION_PATH/memory-ci/action/run.sh"
+
+    - name: Upload ContextDB Memory CI artifacts
+      if: always() && inputs.upload-artifacts == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: contextdb-memory-ci-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ${{ steps.run-memory-ci.outputs.json-path }}
+          ${{ steps.run-memory-ci.outputs.junit-path }}
+        if-no-files-found: ignore
+
+    - name: Finish ContextDB Memory CI
+      if: always()
+      shell: bash
+      env:
+        CONTEXTDB_ACTION_PATH: ${{ github.action_path }}
+        CONTEXTDB_ACTION_EXIT_CODE: ${{ steps.run-memory-ci.outputs.exit-code }}
+      run: bash "$CONTEXTDB_ACTION_PATH/memory-ci/action/finish.sh"
+
+branding:
+  icon: database
+  color: purple

@@ -17,6 +17,28 @@ The binding placement rule is documented in
 Run a hosted memory evaluation suite in CI and fail the job when behavior
 regresses.
 
+Memory CI is **Hosted Alpha**. The public package is `0.1.0a1`, the reusable
+Action tag is `0.1.0`, and there is no availability SLA.
+
+For GitHub Actions, prefer the reusable Action:
+
+```yaml
+- name: Run ContextDB Memory CI
+  uses: atomsai/contextdb-clients@memory-ci-action-v0.1.0
+  with:
+    token: ${{ secrets.CONTEXTDB_EVAL_TOKEN }}
+    project-id: ${{ vars.CONTEXTDB_PROJECT_ID }}
+    suite-id: ${{ vars.CONTEXTDB_EVAL_SUITE_ID }}
+    upload-artifacts: "true"
+```
+
+It sets up Python 3.12, installs the pinned public CLI, adds a safe job summary,
+and uploads content-free JSON and JUnit exports after the run. See the
+[Action guide](memory-ci/action/README.md) and
+[complete workflow](memory-ci/action/examples/github-actions.yml).
+
+For other CI systems or a direct shell step, use the raw CLI:
+
 ```bash
 pip install contextdb-memory-ci==0.1.0a1
 
@@ -32,23 +54,6 @@ The CLI starts one run, polls until terminal, and then writes requested safe
 exports atomically. Omit `--baseline-run-id` to use the suite's pinned
 baseline. A passed run with no baseline exits `2` unless
 `--allow-no-baseline` is set.
-
-Use it in a GitHub Actions shell step without a reusable action:
-
-```yaml
-- name: Run ContextDB Memory CI
-  shell: bash
-  env:
-    CONTEXTDB_EVAL_TOKEN: ${{ secrets.CONTEXTDB_EVAL_TOKEN }}
-    CONTEXTDB_PROJECT_ID: ${{ vars.CONTEXTDB_PROJECT_ID }}
-    CONTEXTDB_EVAL_SUITE_ID: ${{ vars.CONTEXTDB_EVAL_SUITE_ID }}
-  run: |
-    python -m pip install contextdb-memory-ci==0.1.0a1
-    contextdb-memory-ci run \
-      --github-summary \
-      --json-output memory-ci.json \
-      --junit-output memory-ci.xml
-```
 
 Configuration can come from command options or these environment variables:
 
@@ -76,10 +81,9 @@ JUnit exports are content-free. The CLI does not print tokens, case names,
 queries, assertions, memory content, or raw failures. HTTP `5xx` responses are
 operational failures, never behavioral regressions.
 
-Memory CI is Hosted Alpha. There is no public availability SLA, and run or
-export retention may be bounded. This repository contains the public
-transport, schemas, CLI, tests, and docs only. Hosted execution, queueing,
-authentication, token issuance, and tenancy remain private.
+Run or export retention may be bounded. This repository contains the public
+transport, schemas, CLI, Action, tests, and docs only. Hosted execution,
+queueing, authentication, token issuance, and tenancy remain private.
 
 Learn more at [contextdb.ai/evals](https://contextdb.ai/evals) and in the
 [ContextDB documentation](https://contextdb.ai/docs).
