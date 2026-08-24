@@ -1,9 +1,10 @@
 # ContextDB Cloud SDKs for AI agent memory
 
 Add persistent, action-aware memory to Python and TypeScript AI agents through
-the hosted ContextDB API. These public clients cover memory writes, recall,
-read-your-writes consistency, action decisions, confirmations, execution
-receipts, verifiable deletion, and durable asynchronous memory formation.
+the hosted ContextDB API. These public clients cover explicit ADD, UPDATE,
+DELETE, and NOOP memory evolution; recall; read-your-writes consistency; action
+decisions; confirmations; execution receipts; verifiable deletion; and durable
+asynchronous memory formation.
 
 The repository contains transport clients, strict OpenAPI contracts, the
 Memory CI CLI, starter kits, tests, and docs. The multi-tenant server, managed
@@ -11,6 +12,36 @@ sources, operations, billing, and enterprise control plane remain private.
 
 The binding placement rule is documented in
 [PUBLIC_BOUNDARY.md](PUBLIC_BOUNDARY.md) and checked in CI.
+
+## Memory Evolution
+
+Use `evolve` when a fact changes, is retracted, or is already known. Every call
+requires a caller-chosen `Idempotency-Key` so a retry cannot apply the same
+logical change twice.
+
+```python
+corrected = await db.evolve(
+    "caller-1",
+    "update",
+    idempotency_key="call-456-correction-v1",
+    target_memory_id=current_memory_id,
+    content="My preferred visit day is Sunday.",
+    source="user_stated",
+)
+```
+
+- **Correction:** use `update` with a target memory ID or an
+  `entity`/`attribute` slot. The result exposes the replacement and previous
+  memory IDs.
+- **Retraction:** use `delete` with a target or slot. The result exposes every
+  deleted memory ID.
+- **Duplicate or no durable change:** use `noop` with a short reason such as
+  `duplicate`. The operation is audited without inventing a write.
+
+The response reports requested and applied operations, outcome, optional
+memory, lineage/deleted IDs, NOOP reason, memory version, primary WAL position,
+and request ID. Formation responses expose the same operation evidence plus a
+server-derived candidate key and per-operation counts.
 
 ## Memory CI
 
@@ -91,7 +122,7 @@ Learn more at [contextdb.ai/evals](https://contextdb.ai/evals) and in the
 ## Python
 
 ```bash
-pip install contextdb-cloud-client
+pip install contextdb-cloud-client==0.2.0a1
 ```
 
 ```python
@@ -116,7 +147,7 @@ async with CloudClient(
 ## TypeScript
 
 ```bash
-npm install @contextdb/cloud
+npm install @contextdb/cloud@0.2.0-alpha.1
 ```
 
 ```ts
@@ -125,6 +156,11 @@ import { CloudClient } from "@contextdb/cloud";
 const db = new CloudClient({
   baseUrl: "https://api.contextdb.ai",
   apiKey: process.env.CONTEXTDB_API_KEY!,
+});
+
+const duplicate = await db.evolve("caller-1", "noop", {
+  idempotencyKey: "call-456-duplicate-v1",
+  noopReason: "duplicate",
 });
 ```
 
@@ -147,6 +183,18 @@ job = await db.get_formation_job(submitted.job_id)
 
 Formation is Hosted Alpha. It accepts structured text turns only and does not
 claim audio ingestion, cancellation, job listing, or an availability SLO.
+Synchronous and asynchronous v1 responses carry operation candidates, opaque
+targets, server-derived candidate keys, operation results/counts, deleted IDs,
+and consistency tokens. Legacy v1 candidates without an operation remain
+implicit ADD; clients do not fabricate missing operation results.
+
+## Status and limitations
+
+The public clients and hosted API are alpha. Formation accepts structured text
+turns only; there is no audio upload, cancellation, job listing, retention API,
+public availability SLO, or published hosted production proof. This repository
+contains contract and thin transport only, not the hosted planner, worker,
+tenancy, commit ledger, or recovery implementation.
 
 ## Agent framework starter kits
 
@@ -195,6 +243,8 @@ turn must observe a newly written or deleted memory.
 ## Links
 
 - [ContextDB Cloud documentation](https://contextdb.ai/docs)
+- [Memory Evolution in ContextDB SDK 0.4.1](https://github.com/atomsai/contextdb/blob/v0.4.1/docs/memory_evolution.md)
+- [ContextDB SDK 0.4.1 on PyPI](https://pypi.org/project/pycontextdb/0.4.1/)
 - [Python package on PyPI](https://pypi.org/project/contextdb-cloud-client/)
 - [TypeScript package on npm](https://www.npmjs.com/package/@contextdb/cloud)
 - [ContextDB open-source engine](https://github.com/atomsai/contextdb)
@@ -216,10 +266,22 @@ for local or self-hosted memory.
 
 No. A `cdb_` key is a server credential. Keep it in a backend secret store.
 
+### How do I correct or retract a memory?
+
+Call `evolve(..., "update", ...)` for a correction and
+`evolve(..., "delete", ...)` for a retraction. Supply either the opaque target
+memory ID or an `entity`/`attribute` slot, plus a stable idempotency key.
+
+### What should I send for a duplicate?
+
+Send `noop` with `noop_reason="duplicate"` (Python) or
+`noopReason: "duplicate"` (TypeScript). Do not turn a duplicate into another
+ADD.
+
 ### Is ContextDB Cloud production-ready?
 
 The clients and hosted service are alpha. No public availability SLA is
-claimed.
+claimed, and this release does not claim hosted production proof.
 
 ## License
 

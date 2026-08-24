@@ -3,6 +3,45 @@
 Remote client for the ContextDB Cloud data plane. The hosted API and this
 package are alpha and do not carry a production availability commitment.
 
+```bash
+pip install contextdb-cloud-client==0.2.0a1
+```
+
+## Correct, retract, or deduplicate memory
+
+```python
+from contextdb_cloud_client import CloudClient
+
+async with CloudClient("https://api.contextdb.ai", api_key="cdb_…") as cdb:
+    corrected = await cdb.evolve(
+        "caller-1",
+        "update",
+        idempotency_key="call-456-correction-v1",
+        target_memory_id=current_memory_id,
+        content="My preferred visit day is Sunday.",
+        source="user_stated",
+    )
+    retracted = await cdb.evolve(
+        "caller-1",
+        "delete",
+        idempotency_key="call-456-retraction-v1",
+        target_memory_id=obsolete_memory_id,
+    )
+    duplicate = await cdb.evolve(
+        "caller-1",
+        "noop",
+        idempotency_key="call-456-duplicate-v1",
+        noop_reason="duplicate",
+    )
+```
+
+`EvolutionResult` exposes requested/applied operation, outcome, optional
+memory, previous and deleted memory IDs, NOOP reason, `memory_version`,
+`primary_wal_lsn`, and `request_id`. Target IDs are opaque; store and pass them
+unchanged.
+
+## Full memory lifecycle
+
 ```python
 from contextdb_cloud_client import CloudClient
 
@@ -27,7 +66,7 @@ async with CloudClient("https://api.contextdb.ai", api_key="cdb_…") as cdb:
         )
     pending = await cdb.pending_confirmations("caller-1")
 
-    # Hosted Alpha production-shaped formation: enqueue, then poll.
+    # Hosted Alpha formation: enqueue, then poll.
     submitted = await cdb.submit_formation_job(
         "caller-1",
         [{"speaker": "user", "content": "I prefer Saturday mornings."}],
@@ -44,9 +83,10 @@ execution receipts require `CloudClient`.
 The API key is a project-wide server credential (`cdb_…`). Keep it in your
 server's secret store; never in a browser or client-side code.
 
-Pass a stable `idempotency_key` when retrying `remember`, `remember_many`,
-`confirm`, or `extract_memories(..., mode="commit")`. Reuse the key only for
-the exact same logical request.
+Pass a stable `idempotency_key` to every `evolve` call and when retrying
+`remember`, `remember_many`, `confirm`, or
+`extract_memories(..., mode="commit")`. Reuse the key only for the exact same
+logical request.
 `submit_formation_job` always requires one. It accepts structured text turns
 only; no audio or cancellation contract exists.
 
@@ -65,6 +105,24 @@ and verifies that no memory rows or vector-index IDs remain.
   outcomes.
 - **Privacy operations:** delete one memory, a stable slot, or a complete user
   partition with verification.
+- **Corrections:** UPDATE a known memory or stable slot while preserving
+  previous IDs as lineage.
+- **Retractions:** DELETE an opaque target or slot and inspect the returned
+  deleted IDs.
+- **Duplicates:** return an explicit NOOP reason instead of storing another
+  copy.
+
+Formation candidates and job reviews expose operation, target, server-derived
+candidate key, operation results/counts, deleted IDs, and consistency tokens.
+Legacy candidates with no operation are read as implicit ADD. Missing operation
+results are never synthesized from memory IDs.
+
+## Status and limitations
+
+This is a thin Hosted Alpha transport. Formation accepts structured text turns
+only; there is no audio upload, cancellation, job listing, retention API,
+public availability SLO, or published hosted production proof. The package
+contains no hosted planner, worker, tenancy, commit ledger, or recovery code.
 
 ## Python starter kits
 
@@ -78,11 +136,25 @@ framework imports in CI.
 ## Links
 
 - [API documentation](https://contextdb.ai/docs)
+- [Memory Evolution in ContextDB SDK 0.4.1](https://github.com/atomsai/contextdb/blob/v0.4.1/docs/memory_evolution.md)
+- [ContextDB SDK 0.4.1 package](https://pypi.org/project/pycontextdb/0.4.1/)
 - [Source and examples](https://github.com/atomsai/contextdb-clients)
 - [Open-source ContextDB engine](https://pypi.org/project/pycontextdb/)
 - [Release notes](https://github.com/atomsai/contextdb-clients/releases)
 
-## Is this package production-ready?
+## FAQ
+
+### Which operation should I use?
+
+Use ADD for a new durable fact, UPDATE for a correction, DELETE for an explicit
+retraction, and NOOP for a duplicate or no durable change. UPDATE and DELETE
+need an opaque target ID or an `entity`/`attribute` slot.
+
+### Is `idempotency_key` optional for evolution?
+
+No. The client validates the 8–128 character key before transport.
+
+### Is this package production-ready?
 
 No. `contextdb-cloud-client` and the hosted service are alpha. The package does
-not claim a public availability SLA.
+not claim a public availability SLA or hosted production proof.

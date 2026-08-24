@@ -4,6 +4,8 @@ This repository is Apache-2.0 reference and transport code. It may contain:
 
 - generated or hand-maintained thin Cloud API clients,
 - strict public request and response contracts,
+- Memory Evolution transport, operation/result types, consistency tokens, and
+  server-derived candidate keys,
 - public Evals and Memory CI transport, safe status schemas, and polling CLIs,
 - content-free JSON and JUnit export validation and writing,
 - framework adapters that call those public clients,
@@ -20,7 +22,18 @@ It must not contain:
 - assertion execution, evidence generation, or hosted result persistence,
 - deployment, fleet, migration-orchestration, or Secret Manager server code,
 - enterprise governance implementation,
-- private embedding or memory-service implementation.
+- private embedding or memory-service implementation,
+- hosted Formation or evolution planners and provider prompts,
+- existing-memory prompt context or prompt assembly,
+- Formation commit ledgers, job stores, leases, workers, or recovery logic,
+- tenant resolution or project-scoped server runtime construction.
+
+Evolution candidates may expose the operation selected by the hosted service,
+the opaque target memory ID, a server-derived candidate key, per-operation
+results and counts, lineage IDs, deleted IDs, and consistency tokens. Public
+clients may validate and transport those fields. They may not derive candidate
+keys, inspect existing memory to plan an operation, execute commits, or recover
+hosted work.
 
 Starter kits may show how an application reads its own provider credentials
 from server-side environment variables. They may not mint, resolve, store, or
