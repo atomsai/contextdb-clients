@@ -4,7 +4,7 @@ Remote client for the ContextDB Cloud data plane. The hosted API and this
 package are alpha and do not carry a production availability commitment.
 
 ```bash
-pip install contextdb-cloud-client==0.2.0a1
+pip install contextdb-cloud-client==0.2.0a2
 ```
 
 ## Correct, retract, or deduplicate memory
@@ -120,9 +120,13 @@ results are never synthesized from memory IDs.
 ## Status and limitations
 
 This is a thin Hosted Alpha transport. Formation accepts structured text turns
-only; there is no audio upload, cancellation, job listing, retention API,
-public availability SLO, or published hosted production proof. The package
-contains no hosted planner, worker, tenancy, commit ledger, or recovery code.
+only; there is no audio upload, cancellation, job listing, retention API, or
+public availability SLO. On August 24, 2026, a bounded hosted proof passed
+direct ADD, UPDATE, NOOP, and DELETE; real-provider Formation UPDATE, NOOP, and
+DELETE; consistency, lineage, Memory CI, privacy, and zero-residue cleanup.
+That proves the functional path, not sustained load, failover, availability, or
+an SLO. The package contains no hosted planner, worker, tenancy, commit ledger,
+or recovery code.
 
 ## Python starter kits
 
@@ -156,5 +160,6 @@ No. The client validates the 8–128 character key before transport.
 
 ### Is this package production-ready?
 
-No. `contextdb-cloud-client` and the hosted service are alpha. The package does
-not claim a public availability SLA or hosted production proof.
+No. `contextdb-cloud-client` and the hosted service are alpha. The bounded
+hosted proof establishes the functional path only. It does not establish
+sustained-load behavior, failover, availability, or a public SLA.

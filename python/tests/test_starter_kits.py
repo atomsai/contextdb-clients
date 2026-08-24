@@ -14,8 +14,8 @@ EXPECTED = {
     "vercel-ai-sdk",
     "pyai-omni",
 }
-PYTHON_CLIENT_VERSION = "0.2.0a1"
-TYPESCRIPT_CLIENT_VERSION = "0.2.0-alpha.1"
+PYTHON_CLIENT_VERSION = "0.2.0a2"
+TYPESCRIPT_CLIENT_VERSION = "0.2.0-alpha.2"
 
 
 def test_all_documented_starter_directories_exist() -> None:

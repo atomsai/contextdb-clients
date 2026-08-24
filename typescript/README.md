@@ -4,7 +4,7 @@ Give Node.js voice, support, and workflow agents persistent memory through the
 hosted ContextDB data plane.
 
 ```bash
-npm install @contextdb/cloud@0.2.0-alpha.1
+npm install @contextdb/cloud@0.2.0-alpha.2
 ```
 
 ```ts
@@ -95,8 +95,12 @@ framework dependencies in CI.
 
 This is a server-only Hosted Alpha transport. Formation accepts structured text
 turns only; there is no audio upload, cancellation, job listing, retention API,
-public availability SLO, or published hosted production proof. The package
-contains no hosted planner, worker, tenancy, commit ledger, or recovery code.
+or public availability SLO. On August 24, 2026, a bounded hosted proof passed
+direct ADD, UPDATE, NOOP, and DELETE; real-provider Formation UPDATE, NOOP, and
+DELETE; consistency, lineage, Memory CI, privacy, and zero-residue cleanup.
+That proves the functional path, not sustained load, failover, availability, or
+an SLO. The package contains no hosted planner, worker, tenancy, commit ledger,
+or recovery code.
 
 ## FAQ
 
@@ -113,5 +117,6 @@ closed when `window` exists.
 
 ### Is this package production-ready?
 
-The package is alpha. It contains no ContextDB Cloud server implementation.
-No public availability SLA or hosted production proof is claimed.
+The package is alpha and contains no ContextDB Cloud server implementation.
+The bounded hosted proof establishes the functional path only. It does not
+establish sustained-load behavior, failover, availability, or a public SLA.
