@@ -122,7 +122,7 @@ Learn more at [contextdb.ai/evals](https://contextdb.ai/evals) and in the
 ## Python
 
 ```bash
-pip install contextdb-cloud-client==0.2.0a1
+pip install contextdb-cloud-client==0.2.0a2
 ```
 
 ```python
@@ -147,7 +147,7 @@ async with CloudClient(
 ## TypeScript
 
 ```bash
-npm install @contextdb/cloud@0.2.0-alpha.1
+npm install @contextdb/cloud@0.2.0-alpha.2
 ```
 
 ```ts
@@ -192,9 +192,12 @@ implicit ADD; clients do not fabricate missing operation results.
 
 The public clients and hosted API are alpha. Formation accepts structured text
 turns only; there is no audio upload, cancellation, job listing, retention API,
-public availability SLO, or published hosted production proof. This repository
-contains contract and thin transport only, not the hosted planner, worker,
-tenancy, commit ledger, or recovery implementation.
+or public availability SLO. On August 24, 2026, a bounded hosted proof passed
+direct ADD, UPDATE, NOOP, and DELETE; real-provider Formation UPDATE, NOOP, and
+DELETE; consistency, lineage, Memory CI, privacy, and zero-residue cleanup.
+That proves the functional path, not sustained load, failover, availability, or
+an SLO. This repository contains contract and thin transport only, not the
+hosted planner, worker, tenancy, commit ledger, or recovery implementation.
 
 ## Agent framework starter kits
 
@@ -280,8 +283,9 @@ ADD.
 
 ### Is ContextDB Cloud production-ready?
 
-The clients and hosted service are alpha. No public availability SLA is
-claimed, and this release does not claim hosted production proof.
+The clients and hosted service are alpha. The bounded hosted proof establishes
+the functional path only. It does not establish sustained-load behavior,
+failover, availability, or a public SLA.
 
 ## License
 
