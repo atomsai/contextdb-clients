@@ -1,14 +1,17 @@
-"""Typed contracts for the data-plane API, mirroring clients/openapi/v1alpha.yaml.
+"""Typed contracts for the data-plane API, mirroring openapi/v1alpha.yaml.
 
 Keep these in sync with the contract in the same PR that changes either.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Literal
+import re
+from dataclasses import dataclass, field
+from typing import Any, Literal, cast
 
 EpistemicSource = Literal["user_stated", "agent_inferred", "third_party"]
+EvolutionOperation = Literal["add", "update", "delete", "noop"]
+EvolutionOutcome = Literal["added", "updated", "deleted", "noop", "contested"]
 FormationMode = Literal["propose", "commit"]
 ActionOutcome = Literal["act", "ask", "abstain"]
 ReceiptStatus = Literal["succeeded", "failed", "skipped"]
@@ -59,6 +62,200 @@ FormationAttemptStatus = Literal[
     "worker_lost",
     "deadline_exceeded",
 ]
+
+_EPISTEMIC_SOURCES = frozenset(("user_stated", "agent_inferred", "third_party"))
+_EVOLUTION_OPERATIONS = frozenset(("add", "update", "delete", "noop"))
+_EVOLUTION_OUTCOMES = frozenset(
+    ("added", "updated", "deleted", "noop", "contested")
+)
+_FORMATION_MODES = frozenset(("propose", "commit"))
+_FORMATION_STATUSES = frozenset(
+    (
+        "completed",
+        "no_memories",
+        "provider_unavailable",
+        "provider_error",
+        "invalid_output",
+        "timed_out",
+        "budget_exhausted",
+        "storage_error",
+        "internal_error",
+        "interrupted",
+    )
+)
+_FORMATION_JOB_STATUSES = frozenset(
+    ("queued", "running", "retry_wait", "succeeded", "failed")
+)
+_FORMATION_TERMINAL_REASONS = frozenset(
+    (
+        "completed",
+        "no_memories",
+        "input_rejected",
+        "pii_rejected",
+        "scope_rejected",
+        "result_rejected",
+        "provider_unavailable",
+        "provider_error",
+        "deadline_exceeded",
+        "max_attempts",
+        "worker_lost",
+        "commit_rejected",
+        "storage_error",
+        "internal_error",
+        "configuration_changed",
+    )
+)
+_FORMATION_ATTEMPT_STATUSES = frozenset(
+    ("running", "succeeded", "retry", "failed", "worker_lost", "deadline_exceeded")
+)
+_FORMATION_OPERATION_COUNT_KEYS = frozenset(
+    ("added", "updated", "deleted", "noop")
+)
+_CANDIDATE_KEY = re.compile(r"^fmc_[a-f0-9]{40}$")
+_OPERATION_RESULT_KEY = re.compile(
+    r"^(?:fmc_[a-f0-9]{40}|legacy_v1_[0-9]+)$"
+)
+_FORMATION_JOB_ID = re.compile(r"^frm_[a-f0-9]{32}$")
+_PRIMARY_WAL_LSN = re.compile(r"^[0-9A-F]+/[0-9A-F]+$")
+_FORMATION_PRIMARY_WAL_LSN = re.compile(r"^[0-9A-Fa-f]+/[0-9A-Fa-f]+$")
+
+
+def _required_string(
+    value: Any,
+    name: str,
+    *,
+    max_length: int | None = None,
+    pattern: re.Pattern[str] | None = None,
+) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{name} must be a non-empty string")
+    if max_length is not None and len(value) > max_length:
+        raise ValueError(f"{name} exceeds {max_length} characters")
+    if pattern is not None and pattern.fullmatch(value) is None:
+        raise ValueError(f"{name} has an invalid format")
+    return value
+
+
+def _optional_string(
+    value: Any,
+    name: str,
+    *,
+    max_length: int | None = None,
+    pattern: re.Pattern[str] | None = None,
+    allow_empty: bool = False,
+) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or (not allow_empty and not value):
+        raise ValueError(f"{name} must be a string or null")
+    if max_length is not None and len(value) > max_length:
+        raise ValueError(f"{name} exceeds {max_length} characters")
+    if pattern is not None and pattern.fullmatch(value) is None:
+        raise ValueError(f"{name} has an invalid format")
+    return value
+
+
+def _enum_string(value: Any, name: str, allowed: frozenset[str]) -> str:
+    if not isinstance(value, str) or value not in allowed:
+        choices = ", ".join(sorted(allowed))
+        raise ValueError(f"{name} must be one of: {choices}")
+    return value
+
+
+def _bounded_integer(
+    value: Any,
+    name: str,
+    *,
+    minimum: int = 0,
+    maximum: int | None = None,
+) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer")
+    if value < minimum or (maximum is not None and value > maximum):
+        raise ValueError(f"{name} is outside its allowed bounds")
+    return value
+
+
+def _bounded_number(
+    value: Any,
+    name: str,
+    *,
+    minimum: float,
+    maximum: float,
+) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number")
+    parsed = float(value)
+    if parsed < minimum or parsed > maximum:
+        raise ValueError(f"{name} is outside its allowed bounds")
+    return parsed
+
+
+def _boolean(value: Any, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be a boolean")
+    return value
+
+
+def _string_list(
+    value: Any,
+    name: str,
+    *,
+    max_items: int,
+    item_max_length: int = 256,
+) -> list[str]:
+    if not isinstance(value, list) or len(value) > max_items:
+        raise ValueError(f"{name} must be an array with at most {max_items} items")
+    return [
+        _required_string(item, f"{name}[{index}]", max_length=item_max_length)
+        for index, item in enumerate(value)
+    ]
+
+
+def _object_list(
+    value: Any,
+    name: str,
+    *,
+    max_items: int | None = None,
+) -> list[dict[str, Any]]:
+    if (
+        not isinstance(value, list)
+        or (max_items is not None and len(value) > max_items)
+        or any(not isinstance(item, dict) for item in value)
+    ):
+        suffix = (
+            ""
+            if max_items is None
+            else f" with at most {max_items} items"
+        )
+        raise ValueError(f"{name} must be an array of objects{suffix}")
+    return value
+
+
+def _operation_counts(value: Any, name: str) -> dict[str, int]:
+    if not isinstance(value, dict) or set(value) != _FORMATION_OPERATION_COUNT_KEYS:
+        raise ValueError(
+            f"{name} must contain exactly added, updated, deleted, and noop"
+        )
+    return {
+        key: _bounded_integer(value[key], f"{name}.{key}", maximum=20)
+        for key in ("added", "updated", "deleted", "noop")
+    }
+
+
+def _nullable_memory_version(value: Any, name: str) -> int | None:
+    if value is None:
+        return None
+    return _bounded_integer(value, name)
+
+
+def _nullable_wal_lsn(
+    value: Any,
+    name: str,
+    *,
+    pattern: re.Pattern[str] = _PRIMARY_WAL_LSN,
+) -> str | None:
+    return _optional_string(value, name, pattern=pattern)
 
 
 class ApiError(Exception):
@@ -139,6 +336,77 @@ class Memory:
                 else None
             ),
             primary_wal_lsn=token.get("primary_wal_lsn"),
+        )
+
+
+@dataclass(frozen=True)
+class EvolutionResult:
+    requested_operation: EvolutionOperation
+    applied_operation: EvolutionOperation
+    outcome: EvolutionOutcome
+    memory: Memory | None
+    previous_memory_ids: list[str]
+    deleted_memory_ids: list[str]
+    noop_reason: str | None
+    memory_version: int
+    primary_wal_lsn: str | None
+    request_id: str
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> EvolutionResult:
+        raw_memory = data["memory"]
+        if raw_memory is not None and not isinstance(raw_memory, dict):
+            raise ValueError("memory must be an object or null")
+        return cls(
+            requested_operation=cast(
+                EvolutionOperation,
+                _enum_string(
+                    data["requested_operation"],
+                    "requested_operation",
+                    _EVOLUTION_OPERATIONS,
+                ),
+            ),
+            applied_operation=cast(
+                EvolutionOperation,
+                _enum_string(
+                    data["applied_operation"],
+                    "applied_operation",
+                    _EVOLUTION_OPERATIONS,
+                ),
+            ),
+            outcome=cast(
+                EvolutionOutcome,
+                _enum_string(data["outcome"], "outcome", _EVOLUTION_OUTCOMES),
+            ),
+            memory=(
+                Memory.from_dict(raw_memory, data)
+                if isinstance(raw_memory, dict)
+                else None
+            ),
+            previous_memory_ids=_string_list(
+                data["previous_memory_ids"],
+                "previous_memory_ids",
+                max_items=100,
+            ),
+            deleted_memory_ids=_string_list(
+                data["deleted_memory_ids"],
+                "deleted_memory_ids",
+                max_items=100,
+            ),
+            noop_reason=_optional_string(
+                data["noop_reason"],
+                "noop_reason",
+                max_length=256,
+            ),
+            memory_version=_bounded_integer(
+                data["memory_version"],
+                "memory_version",
+            ),
+            primary_wal_lsn=_nullable_wal_lsn(
+                data["primary_wal_lsn"],
+                "primary_wal_lsn",
+            ),
+            request_id=_required_string(data["request_id"], "request_id"),
         )
 
 
@@ -249,26 +517,158 @@ class Ready:
 
 @dataclass(frozen=True)
 class FormationCandidate:
-    content: str
-    quote: str
+    content: str | None
+    quote: str | None
     turn_indexes: list[int]
-    source: str
+    source: EpistemicSource
     confidence: float
     action_relevant: bool
     entity: str | None
     attribute: str | None
+    operation: EvolutionOperation = "add"
+    target_memory_id: str | None = None
+    noop_reason: str | None = None
+    candidate_key: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FormationCandidate:
+        operation = data.get("operation", "add")
+        raw_indexes = data["turn_indexes"]
+        if not isinstance(raw_indexes, list):
+            raise ValueError("turn_indexes must be an array")
+        candidate_key = data.get("candidate_key")
         return cls(
-            content=str(data["content"]),
-            quote=str(data["quote"]),
-            turn_indexes=[int(index) for index in data["turn_indexes"]],
-            source=str(data["source"]),
-            confidence=float(data["confidence"]),
-            action_relevant=bool(data["action_relevant"]),
-            entity=data.get("entity"),
-            attribute=data.get("attribute"),
+            content=_optional_string(
+                data["content"],
+                "content",
+                allow_empty=True,
+            ),
+            quote=_optional_string(
+                data["quote"],
+                "quote",
+                allow_empty=True,
+            ),
+            turn_indexes=[
+                _bounded_integer(index, f"turn_indexes[{position}]")
+                for position, index in enumerate(raw_indexes)
+            ],
+            source=cast(
+                EpistemicSource,
+                _enum_string(data["source"], "source", _EPISTEMIC_SOURCES),
+            ),
+            confidence=_bounded_number(
+                data["confidence"],
+                "confidence",
+                minimum=0,
+                maximum=1,
+            ),
+            action_relevant=_boolean(
+                data["action_relevant"],
+                "action_relevant",
+            ),
+            entity=_optional_string(
+                data["entity"],
+                "entity",
+                allow_empty=True,
+            ),
+            attribute=_optional_string(
+                data["attribute"],
+                "attribute",
+                allow_empty=True,
+            ),
+            operation=cast(
+                EvolutionOperation,
+                _enum_string(operation, "operation", _EVOLUTION_OPERATIONS),
+            ),
+            target_memory_id=_optional_string(
+                data.get("target_memory_id"),
+                "target_memory_id",
+                max_length=256,
+            ),
+            noop_reason=_optional_string(
+                data.get("noop_reason"),
+                "noop_reason",
+                max_length=64,
+                allow_empty=True,
+            ),
+            candidate_key=(
+                _required_string(
+                    candidate_key,
+                    "candidate_key",
+                    pattern=_CANDIDATE_KEY,
+                )
+                if "candidate_key" in data
+                else None
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class FormationOperationResult:
+    candidate_key: str
+    requested_operation: EvolutionOperation
+    applied_operation: EvolutionOperation
+    outcome: EvolutionOutcome
+    memory_id: str | None
+    previous_memory_ids: list[str]
+    deleted_memory_ids: list[str]
+    target_memory_id: str | None
+    noop_reason: str | None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FormationOperationResult:
+        return cls(
+            candidate_key=_required_string(
+                data["candidate_key"],
+                "candidate_key",
+                pattern=_OPERATION_RESULT_KEY,
+            ),
+            requested_operation=cast(
+                EvolutionOperation,
+                _enum_string(
+                    data["requested_operation"],
+                    "requested_operation",
+                    _EVOLUTION_OPERATIONS,
+                ),
+            ),
+            applied_operation=cast(
+                EvolutionOperation,
+                _enum_string(
+                    data["applied_operation"],
+                    "applied_operation",
+                    _EVOLUTION_OPERATIONS,
+                ),
+            ),
+            outcome=cast(
+                EvolutionOutcome,
+                _enum_string(data["outcome"], "outcome", _EVOLUTION_OUTCOMES),
+            ),
+            memory_id=_optional_string(
+                data["memory_id"],
+                "memory_id",
+                max_length=256,
+            ),
+            previous_memory_ids=_string_list(
+                data["previous_memory_ids"],
+                "previous_memory_ids",
+                max_items=100,
+            ),
+            deleted_memory_ids=_string_list(
+                data["deleted_memory_ids"],
+                "deleted_memory_ids",
+                max_items=100,
+            ),
+            target_memory_id=_optional_string(
+                data["target_memory_id"],
+                "target_memory_id",
+                max_length=256,
+            ),
+            noop_reason=_optional_string(
+                data["noop_reason"],
+                "noop_reason",
+                max_length=256,
+                allow_empty=True,
+            ),
         )
 
 
@@ -282,21 +682,91 @@ class FormationResponse:
     memories: list[Memory]
     error_code: str | None
     request_id: str
+    memory_ids: list[str] = field(default_factory=list)
+    operation_results: list[FormationOperationResult] = field(default_factory=list)
+    operation_counts: dict[str, int] = field(default_factory=dict)
+    memory_version: int | None = None
+    primary_wal_lsn: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FormationResponse:
+        envelope_fields = {
+            "memory_ids",
+            "operation_results",
+            "operation_counts",
+            "memory_version",
+            "primary_wal_lsn",
+        }
+        present_envelope_fields = envelope_fields.intersection(data)
+        if present_envelope_fields and present_envelope_fields != envelope_fields:
+            missing = ", ".join(sorted(envelope_fields - present_envelope_fields))
+            raise ValueError(
+                f"formation evolution envelope is incomplete; missing {missing}"
+            )
+        has_evolution_envelope = present_envelope_fields == envelope_fields
         return cls(
-            run_id=str(data["run_id"]),
-            status=data["status"],
-            mode=data["mode"],
-            attempts=int(data["attempts"]),
+            run_id=_required_string(data["run_id"], "run_id"),
+            status=cast(
+                FormationStatus,
+                _enum_string(data["status"], "status", _FORMATION_STATUSES),
+            ),
+            mode=cast(
+                FormationMode,
+                _enum_string(data["mode"], "mode", _FORMATION_MODES),
+            ),
+            attempts=_bounded_integer(data["attempts"], "attempts", maximum=3),
             candidates=[
                 FormationCandidate.from_dict(candidate)
-                for candidate in data["candidates"]
+                for candidate in _object_list(
+                    data["candidates"],
+                    "candidates",
+                )
             ],
-            memories=[Memory.from_dict(memory) for memory in data["memories"]],
+            memories=[
+                Memory.from_dict(memory)
+                for memory in _object_list(data["memories"], "memories")
+            ],
             error_code=data.get("error_code"),
-            request_id=str(data["request_id"]),
+            request_id=_required_string(data["request_id"], "request_id"),
+            memory_ids=(
+                _string_list(data["memory_ids"], "memory_ids", max_items=20)
+                if has_evolution_envelope
+                else []
+            ),
+            operation_results=(
+                [
+                    FormationOperationResult.from_dict(operation_result)
+                    for operation_result in _object_list(
+                        data["operation_results"],
+                        "operation_results",
+                        max_items=20,
+                    )
+                ]
+                if has_evolution_envelope
+                else []
+            ),
+            operation_counts=(
+                _operation_counts(data["operation_counts"], "operation_counts")
+                if has_evolution_envelope
+                else {}
+            ),
+            memory_version=(
+                _nullable_memory_version(
+                    data["memory_version"],
+                    "memory_version",
+                )
+                if has_evolution_envelope
+                else None
+            ),
+            primary_wal_lsn=(
+                _nullable_wal_lsn(
+                    data["primary_wal_lsn"],
+                    "primary_wal_lsn",
+                    pattern=_FORMATION_PRIMARY_WAL_LSN,
+                )
+                if has_evolution_envelope
+                else None
+            ),
         )
 
 
@@ -309,9 +779,20 @@ class FormationJobSubmission:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FormationJobSubmission:
         return cls(
-            job_id=str(data["job_id"]),
-            status=data["status"],
-            request_id=str(data["request_id"]),
+            job_id=_required_string(
+                data["job_id"],
+                "job_id",
+                pattern=_FORMATION_JOB_ID,
+            ),
+            status=cast(
+                FormationJobStatus,
+                _enum_string(
+                    data["status"],
+                    "status",
+                    _FORMATION_JOB_STATUSES,
+                ),
+            ),
+            request_id=_required_string(data["request_id"], "request_id"),
         )
 
 
@@ -320,7 +801,7 @@ class FormationCandidateReview:
     content: str | None
     quote: str | None
     turn_indexes: list[int]
-    source: str | None
+    source: EpistemicSource | None
     confidence: float | None
     action_relevant: bool | None
     entity: str | None
@@ -328,41 +809,117 @@ class FormationCandidateReview:
     accepted: bool
     candidate_index: int | None
     rejection_reason: str | None
+    operation: EvolutionOperation | None = None
+    target_memory_id: str | None = None
+    noop_reason: str | None = None
+    candidate_key: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FormationCandidateReview:
+        raw_indexes = data["turn_indexes"]
+        if not isinstance(raw_indexes, list):
+            raise ValueError("turn_indexes must be an array")
+        raw_source = data["source"]
+        raw_confidence = data["confidence"]
+        raw_action_relevant = data["action_relevant"]
+        raw_operation = data.get("operation")
+        if "operation" not in data and raw_source is not None:
+            # Pre-evolution v1 candidates were implicitly ADD. Do not infer an
+            # operation for rejected candidates that never parsed a source.
+            raw_operation = "add"
         return cls(
-            content=(
-                str(data["content"]) if data.get("content") is not None else None
+            content=_optional_string(
+                data["content"],
+                "content",
+                allow_empty=True,
             ),
-            quote=str(data["quote"]) if data.get("quote") is not None else None,
-            turn_indexes=[int(index) for index in data["turn_indexes"]],
-            source=str(data["source"]) if data.get("source") is not None else None,
+            quote=_optional_string(
+                data["quote"],
+                "quote",
+                allow_empty=True,
+            ),
+            turn_indexes=[
+                _bounded_integer(index, f"turn_indexes[{position}]")
+                for position, index in enumerate(raw_indexes)
+            ],
+            source=(
+                cast(
+                    EpistemicSource,
+                    _enum_string(raw_source, "source", _EPISTEMIC_SOURCES),
+                )
+                if raw_source is not None
+                else None
+            ),
             confidence=(
-                float(data["confidence"])
-                if data.get("confidence") is not None
+                _bounded_number(
+                    raw_confidence,
+                    "confidence",
+                    minimum=0,
+                    maximum=1,
+                )
+                if raw_confidence is not None
                 else None
             ),
             action_relevant=(
-                bool(data["action_relevant"])
-                if data.get("action_relevant") is not None
+                _boolean(raw_action_relevant, "action_relevant")
+                if raw_action_relevant is not None
                 else None
             ),
-            entity=str(data["entity"]) if data.get("entity") is not None else None,
-            attribute=(
-                str(data["attribute"])
-                if data.get("attribute") is not None
-                else None
+            entity=_optional_string(
+                data["entity"],
+                "entity",
+                allow_empty=True,
             ),
-            accepted=bool(data["accepted"]),
+            attribute=_optional_string(
+                data["attribute"],
+                "attribute",
+                allow_empty=True,
+            ),
+            accepted=_boolean(data["accepted"], "accepted"),
             candidate_index=(
-                int(data["candidate_index"])
+                _bounded_integer(
+                    data["candidate_index"],
+                    "candidate_index",
+                    minimum=-1,
+                )
                 if data.get("candidate_index") is not None
                 else None
             ),
-            rejection_reason=(
-                str(data["rejection_reason"])
-                if data.get("rejection_reason") is not None
+            rejection_reason=_optional_string(
+                data["rejection_reason"],
+                "rejection_reason",
+                allow_empty=True,
+            ),
+            operation=(
+                cast(
+                    EvolutionOperation,
+                    _enum_string(
+                        raw_operation,
+                        "operation",
+                        _EVOLUTION_OPERATIONS,
+                    ),
+                )
+                if raw_operation is not None
+                else None
+            ),
+            target_memory_id=_optional_string(
+                data.get("target_memory_id"),
+                "target_memory_id",
+                max_length=256,
+            ),
+            noop_reason=_optional_string(
+                data.get("noop_reason"),
+                "noop_reason",
+                max_length=64,
+                allow_empty=True,
+            ),
+            candidate_key=(
+                _optional_string(
+                    data.get("candidate_key"),
+                    "candidate_key",
+                    pattern=_CANDIDATE_KEY,
+                )
+                if "candidate_key" in data
                 else None
             ),
         )
@@ -387,14 +944,34 @@ class FormationJobAttempt:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FormationJobAttempt:
         return cls(
-            attempt=int(data["attempt"]),
-            status=data["status"],
-            provider_called=bool(data["provider_called"]),
+            attempt=_bounded_integer(
+                data["attempt"],
+                "attempt",
+                minimum=1,
+                maximum=4,
+            ),
+            status=cast(
+                FormationAttemptStatus,
+                _enum_string(
+                    data["status"],
+                    "status",
+                    _FORMATION_ATTEMPT_STATUSES,
+                ),
+            ),
+            provider_called=_boolean(data["provider_called"], "provider_called"),
             provider=str(data["provider"]),
             model=str(data["model"]),
-            latency_ms=int(data["latency_ms"]),
-            accepted_count=int(data["accepted_count"]),
-            rejected_count=int(data["rejected_count"]),
+            latency_ms=_bounded_integer(data["latency_ms"], "latency_ms"),
+            accepted_count=_bounded_integer(
+                data["accepted_count"],
+                "accepted_count",
+                maximum=20,
+            ),
+            rejected_count=_bounded_integer(
+                data["rejected_count"],
+                "rejected_count",
+                maximum=40,
+            ),
             provider_cost_usd=(
                 float(data["provider_cost_usd"])
                 if data.get("provider_cost_usd") is not None
@@ -424,36 +1001,104 @@ class FormationJobResult:
     provider_latency_ms: int
     provider_cost_usd: float | None
     error_code: str | None
+    operation_results: list[FormationOperationResult] = field(default_factory=list)
+    operation_counts: dict[str, int] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FormationJobResult:
+        result_fields = {"operation_results", "operation_counts"}
+        present_result_fields = result_fields.intersection(data)
+        if present_result_fields and present_result_fields != result_fields:
+            missing = ", ".join(sorted(result_fields - present_result_fields))
+            raise ValueError(
+                f"formation operation result is incomplete; missing {missing}"
+            )
+        has_operation_results = present_result_fields == result_fields
         return cls(
-            mode=data["mode"],
-            terminal_reason=data["terminal_reason"],
+            mode=cast(
+                FormationMode,
+                _enum_string(data["mode"], "mode", _FORMATION_MODES),
+            ),
+            terminal_reason=cast(
+                FormationTerminalReason,
+                _enum_string(
+                    data["terminal_reason"],
+                    "terminal_reason",
+                    _FORMATION_TERMINAL_REASONS,
+                ),
+            ),
             candidates=[
                 FormationCandidateReview.from_dict(candidate)
-                for candidate in data["candidates"]
+                for candidate in _object_list(
+                    data["candidates"],
+                    "candidates",
+                    max_items=60,
+                )
             ],
-            memory_ids=[str(memory_id) for memory_id in data["memory_ids"]],
-            memory_version=(
-                int(data["memory_version"])
-                if data.get("memory_version") is not None
-                else None
+            memory_ids=_string_list(
+                data["memory_ids"],
+                "memory_ids",
+                max_items=20,
             ),
-            primary_wal_lsn=data.get("primary_wal_lsn"),
-            accepted_count=int(data["accepted_count"]),
-            rejected_count=int(data["rejected_count"]),
+            memory_version=_nullable_memory_version(
+                data["memory_version"],
+                "memory_version",
+            ),
+            primary_wal_lsn=_nullable_wal_lsn(
+                data["primary_wal_lsn"],
+                "primary_wal_lsn",
+                pattern=_FORMATION_PRIMARY_WAL_LSN,
+            ),
+            accepted_count=_bounded_integer(
+                data["accepted_count"],
+                "accepted_count",
+                maximum=20,
+            ),
+            rejected_count=_bounded_integer(
+                data["rejected_count"],
+                "rejected_count",
+                maximum=40,
+            ),
             provider=str(data["provider"]),
             model=str(data["model"]),
-            turns=int(data["turns"]),
-            provider_attempts=int(data["provider_attempts"]),
-            provider_latency_ms=int(data["provider_latency_ms"]),
+            turns=_bounded_integer(
+                data["turns"],
+                "turns",
+                minimum=1,
+                maximum=100,
+            ),
+            provider_attempts=_bounded_integer(
+                data["provider_attempts"],
+                "provider_attempts",
+                maximum=3,
+            ),
+            provider_latency_ms=_bounded_integer(
+                data["provider_latency_ms"],
+                "provider_latency_ms",
+            ),
             provider_cost_usd=(
                 float(data["provider_cost_usd"])
                 if data.get("provider_cost_usd") is not None
                 else None
             ),
             error_code=data.get("error_code"),
+            operation_results=(
+                [
+                    FormationOperationResult.from_dict(operation_result)
+                    for operation_result in _object_list(
+                        data["operation_results"],
+                        "operation_results",
+                        max_items=20,
+                    )
+                ]
+                if has_operation_results
+                else []
+            ),
+            operation_counts=(
+                _operation_counts(data["operation_counts"], "operation_counts")
+                if has_operation_results
+                else {}
+            ),
         )
 
 
@@ -485,38 +1130,99 @@ class FormationJob:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FormationJob:
         raw_result = data.get("result")
+        if raw_result is not None and not isinstance(raw_result, dict):
+            raise ValueError("result must be an object or null")
+        terminal_reason = data.get("terminal_reason")
         return cls(
-            job_id=str(data["job_id"]),
-            status=data["status"],
-            mode=data["mode"],
-            attempt_count=int(data["attempt_count"]),
-            provider_attempts=int(data["provider_attempts"]),
-            max_attempts=int(data["max_attempts"]),
-            max_provider_attempts=int(data["max_provider_attempts"]),
-            terminal_reason=data.get("terminal_reason"),
+            job_id=_required_string(
+                data["job_id"],
+                "job_id",
+                pattern=_FORMATION_JOB_ID,
+            ),
+            status=cast(
+                FormationJobStatus,
+                _enum_string(
+                    data["status"],
+                    "status",
+                    _FORMATION_JOB_STATUSES,
+                ),
+            ),
+            mode=cast(
+                FormationMode,
+                _enum_string(data["mode"], "mode", _FORMATION_MODES),
+            ),
+            attempt_count=_bounded_integer(
+                data["attempt_count"],
+                "attempt_count",
+                maximum=4,
+            ),
+            provider_attempts=_bounded_integer(
+                data["provider_attempts"],
+                "provider_attempts",
+                maximum=3,
+            ),
+            max_attempts=_bounded_integer(
+                data["max_attempts"],
+                "max_attempts",
+                minimum=1,
+                maximum=4,
+            ),
+            max_provider_attempts=_bounded_integer(
+                data["max_provider_attempts"],
+                "max_provider_attempts",
+                minimum=1,
+                maximum=3,
+            ),
+            terminal_reason=(
+                cast(
+                    FormationTerminalReason,
+                    _enum_string(
+                        terminal_reason,
+                        "terminal_reason",
+                        _FORMATION_TERMINAL_REASONS,
+                    ),
+                )
+                if terminal_reason is not None
+                else None
+            ),
             error_code=data.get("error_code"),
-            accepted_count=int(data["accepted_count"]),
-            rejected_count=int(data["rejected_count"]),
+            accepted_count=_bounded_integer(
+                data["accepted_count"],
+                "accepted_count",
+                maximum=20,
+            ),
+            rejected_count=_bounded_integer(
+                data["rejected_count"],
+                "rejected_count",
+                maximum=40,
+            ),
             provider=str(data["provider"]),
             model=str(data["model"]),
-            provider_latency_ms=int(data["provider_latency_ms"]),
+            provider_latency_ms=_bounded_integer(
+                data["provider_latency_ms"],
+                "provider_latency_ms",
+            ),
             provider_cost_usd=(
                 float(data["provider_cost_usd"])
                 if data.get("provider_cost_usd") is not None
                 else None
             ),
-            elapsed_ms=int(data["elapsed_ms"]),
+            elapsed_ms=_bounded_integer(data["elapsed_ms"], "elapsed_ms"),
             created_at=str(data["created_at"]),
             started_at=data.get("started_at"),
             completed_at=data.get("completed_at"),
             attempts=[
                 FormationJobAttempt.from_dict(attempt)
-                for attempt in data["attempts"]
+                for attempt in _object_list(
+                    data["attempts"],
+                    "attempts",
+                    max_items=4,
+                )
             ],
             result=(
                 FormationJobResult.from_dict(raw_result)
                 if isinstance(raw_result, dict)
                 else None
             ),
-            request_id=str(data["request_id"]),
+            request_id=_required_string(data["request_id"], "request_id"),
         )

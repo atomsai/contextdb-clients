@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 
 import httpx
 import pytest
 from contextdb_cloud_client import (
     ApiError,
     CloudClient,
+    EvolutionResult,
     FormationJob,
     FormationJobSubmission,
     FormationResponse,
@@ -158,6 +160,135 @@ async def test_remember_sends_provenance_and_auth() -> None:
     assert sent["source"] == "user_stated"
     assert sent["user_id"] == "caller-1"
     assert seen["idempotency"] == "remember-request-0001"
+    await client.close()
+
+
+async def test_evolve_sends_only_relevant_fields_and_parses_result() -> None:
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["idempotency"] = request.headers["idempotency-key"]
+        seen["body"] = request.content.decode()
+        seen["path"] = request.url.path
+        return httpx.Response(
+            200,
+            json={
+                "requested_operation": "update",
+                "applied_operation": "update",
+                "outcome": "updated",
+                "memory": MEMORY,
+                "previous_memory_ids": ["m0"],
+                "deleted_memory_ids": [],
+                "noop_reason": None,
+                "memory_version": 4,
+                "primary_wal_lsn": "1A/2B",
+                "request_id": "req-evolve",
+            },
+        )
+
+    client = CloudClient(
+        "http://127.0.0.1:8080",
+        api_key="cdb_test",
+        transport=httpx.MockTransport(handler),
+    )
+    result = await client.evolve(
+        "caller-1",
+        "update",
+        idempotency_key="evolve-request-0001",
+        content="Thursday works",
+        source="user_stated",
+        target_memory_id="m0",
+        metadata={"source": "formation"},
+    )
+
+    assert isinstance(result, EvolutionResult)
+    assert result.applied_operation == "update"
+    assert result.memory is not None
+    assert result.memory.memory_version == 4
+    assert result.previous_memory_ids == ["m0"]
+    assert seen["path"] == "/v1/evolve"
+    assert seen["idempotency"] == "evolve-request-0001"
+    sent = json.loads(seen["body"])
+    assert sent == {
+        "user_id": "caller-1",
+        "operation": "update",
+        "content": "Thursday works",
+        "source": "user_stated",
+        "target_memory_id": "m0",
+        "metadata": {"source": "formation"},
+    }
+    await client.close()
+
+
+@pytest.mark.parametrize(
+    ("operation", "kwargs", "message"),
+    [
+        ("invalid", {"noop_reason": "duplicate"}, "operation must be"),
+        ("add", {"content": "fact"}, "requires content and source"),
+        (
+            "update",
+            {"content": "fact", "source": "user_stated"},
+            "requires target_memory_id",
+        ),
+        ("delete", {"content": "fact", "target_memory_id": "m1"}, "does not accept"),
+        ("noop", {}, "requires noop_reason"),
+    ],
+)
+async def test_evolve_rejects_invalid_operation_shapes_before_transport(
+    operation: str,
+    kwargs: dict[str, object],
+    message: str,
+) -> None:
+    called = False
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(200, json={})
+
+    client = CloudClient(
+        "http://127.0.0.1:8080",
+        api_key="cdb_test",
+        transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(ValueError, match=message):
+        await client.evolve(
+            "caller-1",
+            operation,  # type: ignore[arg-type]
+            idempotency_key="evolve-request-0002",
+            **kwargs,  # type: ignore[arg-type]
+        )
+    assert called is False
+    await client.close()
+
+
+async def test_evolve_validates_idempotency_metadata_and_bounds() -> None:
+    client = mock_client(200, {})
+    with pytest.raises(ValueError, match="idempotency_key"):
+        await client.evolve(
+            "caller-1",
+            "noop",
+            idempotency_key="short",
+            noop_reason="duplicate",
+        )
+    with pytest.raises(ValueError, match="metadata"):
+        await client.evolve(
+            "caller-1",
+            "add",
+            idempotency_key="evolve-request-0003",
+            content="fact",
+            source="user_stated",
+            metadata={"invalid key": True},
+        )
+    with pytest.raises(ValueError, match="confidence"):
+        await client.evolve(
+            "caller-1",
+            "add",
+            idempotency_key="evolve-request-0004",
+            content="fact",
+            source="user_stated",
+            confidence=1.1,
+        )
     await client.close()
 
 
@@ -337,6 +468,98 @@ async def test_extract_memories_sends_mode_source_and_request_id() -> None:
     await client.close()
 
 
+def test_formation_response_parses_operation_envelope_without_inference() -> None:
+    candidate_key = "fmc_" + ("a" * 40)
+    payload = {
+        "run_id": "form_1",
+        "status": "completed",
+        "mode": "commit",
+        "attempts": 1,
+        "candidates": [
+            {
+                "content": None,
+                "quote": None,
+                "turn_indexes": [0],
+                "source": "user_stated",
+                "confidence": 0.9,
+                "action_relevant": False,
+                "entity": "profile",
+                "attribute": "nickname",
+                "operation": "delete",
+                "target_memory_id": "memory-1",
+                "noop_reason": None,
+                "candidate_key": candidate_key,
+            }
+        ],
+        "memories": [],
+        "memory_ids": [],
+        "operation_results": [
+            {
+                "candidate_key": candidate_key,
+                "requested_operation": "delete",
+                "applied_operation": "delete",
+                "outcome": "deleted",
+                "memory_id": None,
+                "previous_memory_ids": [],
+                "deleted_memory_ids": ["memory-1"],
+                "target_memory_id": "memory-1",
+                "noop_reason": None,
+            }
+        ],
+        "operation_counts": {
+            "added": 0,
+            "updated": 0,
+            "deleted": 1,
+            "noop": 0,
+        },
+        "memory_version": 9,
+        "primary_wal_lsn": "1A/2B",
+        "error_code": None,
+        "request_id": "req-form",
+    }
+
+    parsed = FormationResponse.from_dict(payload)
+    assert parsed.candidates[0].operation == "delete"
+    assert parsed.candidates[0].candidate_key == candidate_key
+    assert parsed.operation_results[0].deleted_memory_ids == ["memory-1"]
+    assert parsed.operation_counts["deleted"] == 1
+
+    incomplete = deepcopy(payload)
+    incomplete.pop("operation_results")
+    with pytest.raises(ValueError, match="envelope is incomplete"):
+        FormationResponse.from_dict(incomplete)
+
+
+def test_formation_response_accepts_legacy_implicit_add_without_fake_results() -> None:
+    payload = {
+        "run_id": "form_legacy",
+        "status": "completed",
+        "mode": "propose",
+        "attempts": 1,
+        "candidates": [
+            {
+                "content": "Customer prefers Saturday",
+                "quote": "I prefer Saturday",
+                "turn_indexes": [0],
+                "source": "user_stated",
+                "confidence": 0.9,
+                "action_relevant": True,
+                "entity": None,
+                "attribute": None,
+            }
+        ],
+        "memories": [],
+        "error_code": None,
+        "request_id": "req-legacy",
+    }
+
+    parsed = FormationResponse.from_dict(payload)
+    assert parsed.candidates[0].operation == "add"
+    assert parsed.candidates[0].candidate_key is None
+    assert parsed.operation_results == []
+    assert parsed.operation_counts == {}
+
+
 async def test_submit_formation_job_sends_idempotency_and_budgets() -> None:
     seen: dict[str, str] = {}
 
@@ -388,6 +611,68 @@ async def test_get_formation_job_parses_attempts_and_candidates() -> None:
     assert job.attempts[0].provider_called is True
     assert job.result is not None
     assert job.result.candidates[0].source == "user_stated"
+    assert job.result.candidates[0].operation == "add"
+    assert job.result.candidates[0].candidate_key is None
+    assert job.result.operation_results == []
+    await client.close()
+
+
+async def test_get_formation_job_parses_operation_results_and_counts() -> None:
+    payload = deepcopy(FORMATION_JOB)
+    candidate_key = "fmc_" + ("b" * 40)
+    result = payload["result"]
+    assert isinstance(result, dict)
+    candidate = result["candidates"][0]
+    candidate.update(
+        {
+            "operation": "update",
+            "target_memory_id": "memory-1",
+            "noop_reason": None,
+            "candidate_key": candidate_key,
+        }
+    )
+    result.update(
+        {
+            "memory_ids": ["memory-2"],
+            "operation_results": [
+                {
+                    "candidate_key": candidate_key,
+                    "requested_operation": "update",
+                    "applied_operation": "update",
+                    "outcome": "updated",
+                    "memory_id": "memory-2",
+                    "previous_memory_ids": ["memory-1"],
+                    "deleted_memory_ids": [],
+                    "target_memory_id": "memory-1",
+                    "noop_reason": None,
+                }
+            ],
+            "operation_counts": {
+                "added": 0,
+                "updated": 1,
+                "deleted": 0,
+                "noop": 0,
+            },
+            "memory_version": 10,
+            "primary_wal_lsn": "1A/2B",
+        }
+    )
+    client = mock_client(200, payload)
+
+    job = await client.get_formation_job(str(payload["job_id"]))
+
+    assert job.result is not None
+    assert job.result.candidates[0].operation == "update"
+    assert job.result.candidates[0].candidate_key == candidate_key
+    assert job.result.operation_results[0].previous_memory_ids == ["memory-1"]
+    assert job.result.operation_counts["updated"] == 1
+    await client.close()
+
+
+async def test_get_formation_job_rejects_non_contract_job_id() -> None:
+    client = mock_client(200, FORMATION_JOB)
+    with pytest.raises(ValueError, match="job_id"):
+        await client.get_formation_job("frm_1")
     await client.close()
 
 

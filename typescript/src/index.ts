@@ -1,5 +1,5 @@
 export { CloudClient } from "./client.js";
-export type { CloudClientOptions } from "./client.js";
+export type { CloudClientOptions, EvolveOptions } from "./client.js";
 export {
   ApiError,
 } from "./types.js";
@@ -8,6 +8,9 @@ export type {
   ActionOutcome,
   ConsistencyToken,
   EpistemicSource,
+  EvolutionOperation,
+  EvolutionOutcome,
+  EvolutionResult,
   ExecutionReceipt,
   ExecutionReceiptResponse,
   ForgetMode,
@@ -20,6 +23,8 @@ export type {
   FormationJobStatus,
   FormationJobSubmission,
   FormationMode,
+  FormationOperationCounts,
+  FormationOperationResult,
   FormationResponse,
   FormationStatus,
   FormationTerminalReason,

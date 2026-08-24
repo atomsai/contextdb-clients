@@ -14,6 +14,8 @@ EXPECTED = {
     "vercel-ai-sdk",
     "pyai-omni",
 }
+PYTHON_CLIENT_VERSION = "0.2.0a1"
+TYPESCRIPT_CLIENT_VERSION = "0.2.0-alpha.1"
 
 
 def test_all_documented_starter_directories_exist() -> None:
@@ -62,6 +64,24 @@ def test_every_starter_warns_that_keys_are_server_credentials() -> None:
 def test_python_exported_version_matches_package_metadata() -> None:
     from contextdb_cloud_client import __version__
 
+    assert __version__ == PYTHON_CLIENT_VERSION
     assert __version__ == importlib.metadata.version(
         "contextdb-cloud-client"
     )
+
+
+def test_release_versions_match_registry_metadata_locks_and_readmes() -> None:
+    python_metadata = (ROOT / "python" / "pyproject.toml").read_text()
+    assert f'version = "{PYTHON_CLIENT_VERSION}"' in python_metadata
+    for readme in (ROOT / "README.md", ROOT / "python" / "README.md"):
+        assert f"contextdb-cloud-client=={PYTHON_CLIENT_VERSION}" in readme.read_text()
+
+    package = json.loads((ROOT / "typescript" / "package.json").read_text())
+    package_lock = json.loads(
+        (ROOT / "typescript" / "package-lock.json").read_text()
+    )
+    assert package["version"] == TYPESCRIPT_CLIENT_VERSION
+    assert package_lock["version"] == TYPESCRIPT_CLIENT_VERSION
+    assert package_lock["packages"][""]["version"] == TYPESCRIPT_CLIENT_VERSION
+    for readme in (ROOT / "README.md", ROOT / "typescript" / "README.md"):
+        assert f"@contextdb/cloud@{TYPESCRIPT_CLIENT_VERSION}" in readme.read_text()

@@ -158,6 +158,42 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/StoreUnavailable" }
 
+  /v1/evolve:
+    post:
+      tags: [memory]
+      summary: Apply one explicit factual-memory evolution operation
+      operationId: evolve
+      parameters:
+        - $ref: "#/components/parameters/RequiredIdempotencyKey"
+      description: |
+        Applies ADD, UPDATE, DELETE, or NOOP through the atomic public SDK
+        state machine. The project key fixes org/project scope and `user_id`
+        fixes the end-user partition. Service and evaluation keys are denied.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EvolveRequest"
+      responses:
+        "200":
+          description: Applied operation and resulting consistency floor
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvolveResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
   /v1/extract_memories:
     post:
       tags: [memory]
@@ -643,6 +679,14 @@ components:
       enum: [user_stated, agent_inferred, third_party]
       description: Who vouches for the claim. Required on writes.
 
+    EvolutionOperation:
+      type: string
+      enum: [add, update, delete, noop]
+
+    EvolutionOutcome:
+      type: string
+      enum: [added, updated, deleted, noop, contested]
+
     Error:
       type: object
       required: [code, message]
@@ -813,6 +857,76 @@ components:
           $ref: "#/components/schemas/PrimaryWalLsn"
       additionalProperties: false
 
+    EvolveRequest:
+      type: object
+      required: [user_id, operation]
+      properties:
+        user_id:
+          $ref: "#/components/schemas/UserId"
+        operation:
+          $ref: "#/components/schemas/EvolutionOperation"
+        content: { type: string, minLength: 1, maxLength: 4000 }
+        source:
+          $ref: "#/components/schemas/EpistemicSource"
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        action_relevant: { type: boolean }
+        entity: { type: string, minLength: 1, maxLength: 200 }
+        attribute: { type: string, minLength: 1, maxLength: 200 }
+        target_memory_id: { type: string, minLength: 1, maxLength: 256 }
+        metadata:
+          type: object
+          maxProperties: 50
+          propertyNames:
+            pattern: "^[A-Za-z0-9._:\\-]{1,128}$"
+          additionalProperties: true
+        noop_reason: { type: string, minLength: 1, maxLength: 256 }
+      additionalProperties: false
+      description: |
+        ADD requires content+source and rejects target_memory_id. UPDATE
+        requires content+source plus target_memory_id or entity+attribute.
+        DELETE accepts no content/write attributes and requires a target or
+        slot. NOOP accepts no content/write attributes and requires a reason.
+
+    EvolveResponse:
+      type: object
+      required:
+        - requested_operation
+        - applied_operation
+        - outcome
+        - memory
+        - previous_memory_ids
+        - deleted_memory_ids
+        - noop_reason
+        - memory_version
+        - primary_wal_lsn
+        - request_id
+      properties:
+        requested_operation:
+          $ref: "#/components/schemas/EvolutionOperation"
+        applied_operation:
+          $ref: "#/components/schemas/EvolutionOperation"
+        outcome:
+          $ref: "#/components/schemas/EvolutionOutcome"
+        memory:
+          oneOf:
+            - $ref: "#/components/schemas/Memory"
+            - type: "null"
+        previous_memory_ids:
+          type: array
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 256 }
+        deleted_memory_ids:
+          type: array
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 256 }
+        noop_reason: { type: [string, "null"], minLength: 1, maxLength: 256 }
+        memory_version:
+          $ref: "#/components/schemas/MemoryVersion"
+        primary_wal_lsn:
+          $ref: "#/components/schemas/PrimaryWalLsn"
+        request_id: { type: string }
+      additionalProperties: false
+
     FormationTurn:
       type: object
       required: [speaker, content]
@@ -862,10 +976,14 @@ components:
         - action_relevant
         - entity
         - attribute
+        - operation
+        - target_memory_id
+        - noop_reason
+        - candidate_key
       properties:
-        content: { type: string }
+        content: { type: [string, "null"] }
         quote:
-          type: string
+          type: [string, "null"]
           description: Exact PII-processed quote supporting the candidate
         turn_indexes:
           type: array
@@ -876,6 +994,58 @@ components:
         action_relevant: { type: boolean }
         entity: { type: [string, "null"] }
         attribute: { type: [string, "null"] }
+        operation:
+          $ref: "#/components/schemas/EvolutionOperation"
+        target_memory_id: { type: [string, "null"], maxLength: 256 }
+        noop_reason: { type: [string, "null"], maxLength: 64 }
+        candidate_key:
+          type: string
+          pattern: "^fmc_[a-f0-9]{40}$"
+      additionalProperties: false
+
+    FormationOperationResult:
+      type: object
+      required:
+        - candidate_key
+        - requested_operation
+        - applied_operation
+        - outcome
+        - memory_id
+        - previous_memory_ids
+        - deleted_memory_ids
+        - target_memory_id
+        - noop_reason
+      properties:
+        candidate_key:
+          type: string
+          pattern: "^(?:fmc_[a-f0-9]{40}|legacy_v1_[0-9]+)$"
+        requested_operation:
+          $ref: "#/components/schemas/EvolutionOperation"
+        applied_operation:
+          $ref: "#/components/schemas/EvolutionOperation"
+        outcome:
+          $ref: "#/components/schemas/EvolutionOutcome"
+        memory_id: { type: [string, "null"] }
+        previous_memory_ids:
+          type: array
+          maxItems: 100
+          items: { type: string }
+        deleted_memory_ids:
+          type: array
+          maxItems: 100
+          items: { type: string }
+        target_memory_id: { type: [string, "null"] }
+        noop_reason: { type: [string, "null"], maxLength: 256 }
+      additionalProperties: false
+
+    FormationOperationCounts:
+      type: object
+      required: [added, updated, deleted, noop]
+      properties:
+        added: { type: integer, minimum: 0, maximum: 20 }
+        updated: { type: integer, minimum: 0, maximum: 20 }
+        deleted: { type: integer, minimum: 0, maximum: 20 }
+        noop: { type: integer, minimum: 0, maximum: 20 }
       additionalProperties: false
 
     FormationResponse:
@@ -887,6 +1057,11 @@ components:
         - attempts
         - candidates
         - memories
+        - memory_ids
+        - operation_results
+        - operation_counts
+        - memory_version
+        - primary_wal_lsn
         - error_code
         - request_id
       properties:
@@ -914,6 +1089,22 @@ components:
         memories:
           type: array
           items: { $ref: "#/components/schemas/Memory" }
+        memory_ids:
+          type: array
+          maxItems: 20
+          items: { type: string }
+        operation_results:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/FormationOperationResult" }
+        operation_counts:
+          $ref: "#/components/schemas/FormationOperationCounts"
+        memory_version:
+          type: [integer, "null"]
+          minimum: 0
+        primary_wal_lsn:
+          type: [string, "null"]
+          pattern: "^[0-9A-Fa-f]+/[0-9A-Fa-f]+$"
         error_code: { type: [string, "null"] }
         request_id: { type: string }
       additionalProperties: false
@@ -994,6 +1185,10 @@ components:
         - action_relevant
         - entity
         - attribute
+        - operation
+        - target_memory_id
+        - noop_reason
+        - candidate_key
         - accepted
         - rejection_reason
       properties:
@@ -1012,6 +1207,15 @@ components:
         action_relevant: { type: [boolean, "null"] }
         entity: { type: [string, "null"] }
         attribute: { type: [string, "null"] }
+        operation:
+          oneOf:
+            - $ref: "#/components/schemas/EvolutionOperation"
+            - type: "null"
+        target_memory_id: { type: [string, "null"] }
+        noop_reason: { type: [string, "null"], maxLength: 64 }
+        candidate_key:
+          type: [string, "null"]
+          pattern: "^fmc_[a-f0-9]{40}$"
         accepted: { type: boolean }
         candidate_index: { type: integer, minimum: -1 }
         rejection_reason: { type: [string, "null"] }
@@ -1064,6 +1268,8 @@ components:
         - terminal_reason
         - candidates
         - memory_ids
+        - operation_results
+        - operation_counts
         - memory_version
         - primary_wal_lsn
         - accepted_count
@@ -1090,6 +1296,12 @@ components:
           type: array
           maxItems: 20
           items: { type: string }
+        operation_results:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/FormationOperationResult" }
+        operation_counts:
+          $ref: "#/components/schemas/FormationOperationCounts"
         memory_version:
           type: [integer, "null"]
           minimum: 0

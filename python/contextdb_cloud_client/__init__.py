@@ -12,6 +12,9 @@ from contextdb_cloud_client.types import (
     ApiError,
     ConsistencyToken,
     EpistemicSource,
+    EvolutionOperation,
+    EvolutionOutcome,
+    EvolutionResult,
     ExecutionReceipt,
     ExecutionReceiptResponse,
     ForgetMode,
@@ -25,6 +28,7 @@ from contextdb_cloud_client.types import (
     FormationJobStatus,
     FormationJobSubmission,
     FormationMode,
+    FormationOperationResult,
     FormationResponse,
     FormationStatus,
     FormationTerminalReason,
@@ -37,7 +41,7 @@ from contextdb_cloud_client.types import (
     ReceiptStatus,
 )
 
-__version__ = "0.1.0a5"
+__version__ = "0.2.0a1"
 
 __all__ = [
     "ActionDecision",
@@ -46,6 +50,9 @@ __all__ = [
     "CloudClient",
     "ConsistencyToken",
     "EpistemicSource",
+    "EvolutionOperation",
+    "EvolutionOutcome",
+    "EvolutionResult",
     "ExecutionReceipt",
     "ExecutionReceiptResponse",
     "ForgetMode",
@@ -59,6 +66,7 @@ __all__ = [
     "FormationJobStatus",
     "FormationJobSubmission",
     "FormationMode",
+    "FormationOperationResult",
     "FormationResponse",
     "FormationStatus",
     "FormationTerminalReason",

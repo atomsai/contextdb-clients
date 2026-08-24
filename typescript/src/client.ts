@@ -1,7 +1,7 @@
 /**
  * CloudClient — the remote client for the ContextDB Cloud data plane.
  *
- * Speaks the versioned contract in clients/openapi/v1alpha.yaml. The API
+ * Speaks the versioned contract in openapi/v1alpha.yaml. The API
  * key is a project-wide server credential (`cdb_…`): keep it in your
  * server's secret store, never in a browser or client-side code.
  *
@@ -13,6 +13,8 @@ import {
   ApiError,
   ConsistencyToken,
   EpistemicSource,
+  EvolutionOperation,
+  EvolutionResult,
   ExecutionReceiptResponse,
   ForgetResponse,
   FormationJob,
@@ -27,6 +29,10 @@ import {
   RecallResult,
   ReceiptStatus,
   RememberItem,
+  parseEvolutionResult,
+  parseFormationJob,
+  parseFormationJobSubmission,
+  parseFormationResponse,
 } from "./types.js";
 
 export interface CloudClientOptions {
@@ -34,6 +40,234 @@ export interface CloudClientOptions {
   apiKey: string;
   timeoutMs?: number;
   fetchFn?: typeof fetch;
+}
+
+export interface EvolveOptions {
+  idempotencyKey: string;
+  content?: string;
+  source?: EpistemicSource;
+  confidence?: number;
+  actionRelevant?: boolean;
+  entity?: string;
+  attribute?: string;
+  targetMemoryId?: string;
+  metadata?: Record<string, unknown>;
+  noopReason?: string;
+  requestId?: string;
+}
+
+const userIdPattern = /^[A-Za-z0-9._:@+\-]{1,128}$/;
+const idempotencyKeyPattern = /^[A-Za-z0-9._:\-]{8,128}$/;
+const formationJobIdPattern = /^frm_[a-f0-9]{32}$/;
+const metadataKeyPattern = /^[A-Za-z0-9._:\-]{1,128}$/;
+const evolutionOperations = new Set(["add", "update", "delete", "noop"]);
+const epistemicSources = new Set([
+  "user_stated",
+  "agent_inferred",
+  "third_party",
+]);
+const formationModes = new Set(["propose", "commit"]);
+const formationSpeakers = new Set(["user", "agent", "third_party"]);
+
+function validateString(
+  value: unknown,
+  name: string,
+  options: { pattern?: RegExp; maximum?: number } = {},
+): asserts value is string {
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    (options.maximum !== undefined && value.length > options.maximum) ||
+    (options.pattern !== undefined && !options.pattern.test(value))
+  ) {
+    throw new Error(`${name} has an invalid value`);
+  }
+}
+
+function validateChoice(
+  value: unknown,
+  name: string,
+  allowed: ReadonlySet<string>,
+): void {
+  if (typeof value !== "string" || !allowed.has(value)) {
+    throw new Error(`${name} must be one of: ${[...allowed].join(", ")}`);
+  }
+}
+
+function validateInteger(
+  value: unknown,
+  name: string,
+  minimum: number,
+  maximum: number,
+): void {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < minimum ||
+    value > maximum
+  ) {
+    throw new Error(`${name} must be between ${minimum} and ${maximum}`);
+  }
+}
+
+function validateFormationInput(
+  userId: string,
+  turns: FormationTurn[],
+  options: {
+    mode?: FormationMode;
+    sourceId?: string;
+    maxMemories?: number;
+  },
+): void {
+  validateString(userId, "userId", { pattern: userIdPattern });
+  validateChoice(options.mode ?? "propose", "mode", formationModes);
+  validateInteger(options.maxMemories ?? 10, "maxMemories", 1, 20);
+  if (options.sourceId !== undefined) {
+    validateString(options.sourceId, "sourceId", { pattern: userIdPattern });
+  }
+  if (!Array.isArray(turns) || turns.length < 1 || turns.length > 100) {
+    throw new Error("turns must contain between 1 and 100 items");
+  }
+  turns.forEach((turn, index) => {
+    if (
+      typeof turn !== "object" ||
+      turn === null ||
+      Array.isArray(turn) ||
+      Object.keys(turn).length !== 2 ||
+      !Object.hasOwn(turn, "speaker") ||
+      !Object.hasOwn(turn, "content")
+    ) {
+      throw new Error(
+        `turns[${index}] must contain exactly speaker and content`,
+      );
+    }
+    validateChoice(
+      turn.speaker,
+      `turns[${index}].speaker`,
+      formationSpeakers,
+    );
+    validateString(turn.content, `turns[${index}].content`, { maximum: 2000 });
+  });
+}
+
+function validateEvolveInput(
+  userId: string,
+  operation: EvolutionOperation,
+  options: EvolveOptions,
+): void {
+  validateString(userId, "userId", { pattern: userIdPattern });
+  validateChoice(operation, "operation", evolutionOperations);
+  validateString(options.idempotencyKey, "idempotencyKey", {
+    pattern: idempotencyKeyPattern,
+  });
+  if (options.content !== undefined) {
+    validateString(options.content, "content", { maximum: 4000 });
+  }
+  if (options.source !== undefined) {
+    validateChoice(options.source, "source", epistemicSources);
+  }
+  if (
+    options.confidence !== undefined &&
+    (typeof options.confidence !== "number" ||
+      !Number.isFinite(options.confidence) ||
+      options.confidence < 0 ||
+      options.confidence > 1)
+  ) {
+    throw new Error("confidence must be between 0 and 1");
+  }
+  if (
+    options.actionRelevant !== undefined &&
+    typeof options.actionRelevant !== "boolean"
+  ) {
+    throw new Error("actionRelevant must be a boolean");
+  }
+  if (
+    (options.entity === undefined) !== (options.attribute === undefined)
+  ) {
+    throw new Error("entity and attribute must be supplied together");
+  }
+  if (options.entity !== undefined) {
+    validateString(options.entity, "entity", { maximum: 200 });
+    validateString(options.attribute, "attribute", { maximum: 200 });
+  }
+  if (options.targetMemoryId !== undefined) {
+    validateString(options.targetMemoryId, "targetMemoryId", { maximum: 256 });
+  }
+  if (options.noopReason !== undefined) {
+    validateString(options.noopReason, "noopReason", { maximum: 256 });
+  }
+  if (options.metadata !== undefined) {
+    if (
+      typeof options.metadata !== "object" ||
+      options.metadata === null ||
+      Array.isArray(options.metadata) ||
+      Object.keys(options.metadata).length > 50 ||
+      Object.keys(options.metadata).some(
+        (key) => !metadataKeyPattern.test(key),
+      )
+    ) {
+      throw new Error("metadata exceeds its structured bounds");
+    }
+    let encoded: string;
+    try {
+      encoded = JSON.stringify(options.metadata);
+    } catch {
+      throw new Error("metadata must be JSON serializable");
+    }
+    if (new TextEncoder().encode(encoded).byteLength > 16_384) {
+      throw new Error("metadata exceeds its structured bounds");
+    }
+  }
+
+  const hasSlot =
+    options.entity !== undefined && options.attribute !== undefined;
+  if (operation === "add" || operation === "update") {
+    if (options.content === undefined || options.source === undefined) {
+      throw new Error(
+        `${operation.toUpperCase()} requires content and source`,
+      );
+    }
+    if (options.noopReason !== undefined) {
+      throw new Error("noopReason is allowed only for NOOP");
+    }
+    if (operation === "add" && options.targetMemoryId !== undefined) {
+      throw new Error("ADD does not accept targetMemoryId");
+    }
+    if (
+      operation === "update" &&
+      options.targetMemoryId === undefined &&
+      !hasSlot
+    ) {
+      throw new Error("UPDATE requires targetMemoryId or entity+attribute");
+    }
+    return;
+  }
+
+  if (options.content !== undefined) {
+    throw new Error(`${operation.toUpperCase()} does not accept content`);
+  }
+  if (
+    options.source !== undefined ||
+    options.confidence !== undefined ||
+    options.actionRelevant !== undefined ||
+    options.metadata !== undefined
+  ) {
+    throw new Error(
+      `${operation.toUpperCase()} does not accept write attributes`,
+    );
+  }
+  if (operation === "delete") {
+    if (options.targetMemoryId === undefined && !hasSlot) {
+      throw new Error("DELETE requires targetMemoryId or entity+attribute");
+    }
+    if (options.noopReason !== undefined) {
+      throw new Error("noopReason is allowed only for NOOP");
+    }
+    return;
+  }
+  if (options.noopReason === undefined) {
+    throw new Error("NOOP requires noopReason");
+  }
 }
 
 export class CloudClient {
@@ -163,6 +397,39 @@ export class CloudClient {
     }));
   }
 
+  async evolve(
+    userId: string,
+    operation: EvolutionOperation,
+    options: EvolveOptions,
+  ): Promise<EvolutionResult> {
+    validateEvolveInput(userId, operation, options);
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      operation,
+    };
+    if (options.content !== undefined) body.content = options.content;
+    if (options.source !== undefined) body.source = options.source;
+    if (options.confidence !== undefined) body.confidence = options.confidence;
+    if (options.actionRelevant !== undefined)
+      body.action_relevant = options.actionRelevant;
+    if (options.entity !== undefined) body.entity = options.entity;
+    if (options.attribute !== undefined) body.attribute = options.attribute;
+    if (options.targetMemoryId !== undefined)
+      body.target_memory_id = options.targetMemoryId;
+    if (options.metadata !== undefined) body.metadata = options.metadata;
+    if (options.noopReason !== undefined)
+      body.noop_reason = options.noopReason;
+    const data = await this.call<unknown>(
+      "POST",
+      "/v1/evolve",
+      body,
+      undefined,
+      options.requestId,
+      options.idempotencyKey,
+    );
+    return parseEvolutionResult(data);
+  }
+
   async extractMemories(
     userId: string,
     turns: FormationTurn[],
@@ -174,6 +441,12 @@ export class CloudClient {
       idempotencyKey?: string;
     } = {},
   ): Promise<FormationResponse> {
+    validateFormationInput(userId, turns, options);
+    if (options.idempotencyKey !== undefined) {
+      validateString(options.idempotencyKey, "idempotencyKey", {
+        pattern: idempotencyKeyPattern,
+      });
+    }
     const url = new URL(this.baseUrl + "/v1/extract_memories");
     const headers: Record<string, string> = {
       authorization: `Bearer ${this.apiKey}`,
@@ -195,14 +468,26 @@ export class CloudClient {
       headers,
       body: JSON.stringify(body),
     });
-    let data: Record<string, unknown>;
+    let decoded: unknown;
     try {
-      data = (await response.json()) as Record<string, unknown>;
+      decoded = await response.json();
     } catch {
       throw new ApiError(response.status, "non_json", "non-JSON response");
     }
+    if (
+      typeof decoded !== "object" ||
+      decoded === null ||
+      Array.isArray(decoded)
+    ) {
+      throw new ApiError(
+        response.status,
+        "invalid_response",
+        "response body must be a JSON object",
+      );
+    }
+    const data = decoded as Record<string, unknown>;
     if ("run_id" in data && "status" in data) {
-      return data as unknown as FormationResponse;
+      return parseFormationResponse(data);
     }
     if (!response.ok) {
       throw new ApiError(
@@ -232,15 +517,30 @@ export class CloudClient {
       requestId?: string;
     },
   ): Promise<FormationJobSubmission> {
+    validateFormationInput(userId, turns, options);
+    validateString(options.idempotencyKey, "idempotencyKey", {
+      pattern: idempotencyKeyPattern,
+    });
+    const deadlineSeconds = options.deadlineSeconds ?? 25;
+    if (
+      typeof deadlineSeconds !== "number" ||
+      !Number.isFinite(deadlineSeconds) ||
+      deadlineSeconds <= 0 ||
+      deadlineSeconds > 300
+    ) {
+      throw new Error(
+        "deadlineSeconds must be greater than 0 and at most 300",
+      );
+    }
     const body: Record<string, unknown> = {
       user_id: userId,
       turns,
       mode: options.mode ?? "propose",
       max_memories: options.maxMemories ?? 10,
-      deadline_seconds: options.deadlineSeconds ?? 25,
+      deadline_seconds: deadlineSeconds,
     };
     if (options.sourceId !== undefined) body.source_id = options.sourceId;
-    return this.call<FormationJobSubmission>(
+    const data = await this.call<unknown>(
       "POST",
       "/v1/formation/jobs",
       body,
@@ -248,19 +548,22 @@ export class CloudClient {
       options.requestId,
       options.idempotencyKey,
     );
+    return parseFormationJobSubmission(data);
   }
 
   async getFormationJob(
     jobId: string,
     requestId?: string,
   ): Promise<FormationJob> {
-    return this.call<FormationJob>(
+    validateString(jobId, "jobId", { pattern: formationJobIdPattern });
+    const data = await this.call<unknown>(
       "GET",
       `/v1/formation/jobs/${encodeURIComponent(jobId)}`,
       undefined,
       undefined,
       requestId,
     );
+    return parseFormationJob(data);
   }
 
   async recall(

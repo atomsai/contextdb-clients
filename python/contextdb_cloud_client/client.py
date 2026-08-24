@@ -1,6 +1,6 @@
 """CloudClient — the remote client for the ContextDB Cloud data plane.
 
-Speaks the versioned contract in clients/openapi/v1alpha.yaml. The API key
+Speaks the versioned contract in openapi/v1alpha.yaml. The API key
 is a project-wide server credential (`cdb_…`): keep it in your server's
 secret store, never in a browser or client-side code.
 
@@ -9,6 +9,8 @@ Hosted alpha. Not production-ready.
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -18,6 +20,8 @@ from contextdb_cloud_client.types import (
     ActionDecision,
     ApiError,
     EpistemicSource,
+    EvolutionOperation,
+    EvolutionResult,
     ExecutionReceiptResponse,
     ForgetResponse,
     FormationJob,
@@ -31,6 +35,194 @@ from contextdb_cloud_client.types import (
     RecallResult,
     ReceiptStatus,
 )
+
+_USER_ID = re.compile(r"^[A-Za-z0-9._:@+\-]{1,128}$")
+_SOURCE_ID = _USER_ID
+_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:\-]{8,128}$")
+_FORMATION_JOB_ID = re.compile(r"^frm_[a-f0-9]{32}$")
+_METADATA_KEY = re.compile(r"^[A-Za-z0-9._:\-]{1,128}$")
+_EVOLUTION_OPERATIONS = frozenset(("add", "update", "delete", "noop"))
+_EPISTEMIC_SOURCES = frozenset(("user_stated", "agent_inferred", "third_party"))
+_FORMATION_MODES = frozenset(("propose", "commit"))
+_FORMATION_SPEAKERS = frozenset(("user", "agent", "third_party"))
+
+
+def _validate_opaque(
+    value: Any,
+    name: str,
+    *,
+    pattern: re.Pattern[str] | None = None,
+    maximum: int | None = None,
+    allow_blank: bool = False,
+) -> str:
+    if not isinstance(value, str) or (not allow_blank and not value.strip()):
+        raise ValueError(f"{name} must be a non-empty string")
+    if maximum is not None and len(value) > maximum:
+        raise ValueError(f"{name} exceeds {maximum} characters")
+    if pattern is not None and pattern.fullmatch(value) is None:
+        raise ValueError(f"{name} has an invalid format")
+    return value
+
+
+def _validate_choice(value: Any, name: str, allowed: frozenset[str]) -> None:
+    if not isinstance(value, str) or value not in allowed:
+        choices = ", ".join(sorted(allowed))
+        raise ValueError(f"{name} must be one of: {choices}")
+
+
+def _validate_integer(
+    value: Any,
+    name: str,
+    *,
+    minimum: int,
+    maximum: int,
+) -> None:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < minimum
+        or value > maximum
+    ):
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+
+
+def _validate_formation_input(
+    user_id: str,
+    turns: list[dict[str, str]],
+    *,
+    mode: FormationMode,
+    source_id: str | None,
+    max_memories: int,
+) -> None:
+    _validate_opaque(user_id, "user_id", pattern=_USER_ID)
+    _validate_choice(mode, "mode", _FORMATION_MODES)
+    _validate_integer(max_memories, "max_memories", minimum=1, maximum=20)
+    if source_id is not None:
+        _validate_opaque(source_id, "source_id", pattern=_SOURCE_ID)
+    if not isinstance(turns, list) or not 1 <= len(turns) <= 100:
+        raise ValueError("turns must contain between 1 and 100 items")
+    for index, turn in enumerate(turns):
+        if not isinstance(turn, dict) or set(turn) != {"speaker", "content"}:
+            raise ValueError(
+                f"turns[{index}] must contain exactly speaker and content"
+            )
+        _validate_choice(
+            turn["speaker"],
+            f"turns[{index}].speaker",
+            _FORMATION_SPEAKERS,
+        )
+        content = _validate_opaque(
+            turn["content"],
+            f"turns[{index}].content",
+            maximum=2000,
+        )
+        if len(content) < 1:
+            raise ValueError(f"turns[{index}].content must not be empty")
+
+
+def _validate_evolve_input(
+    user_id: str,
+    operation: EvolutionOperation,
+    *,
+    idempotency_key: str,
+    content: str | None,
+    source: EpistemicSource | None,
+    confidence: float | None,
+    action_relevant: bool | None,
+    entity: str | None,
+    attribute: str | None,
+    target_memory_id: str | None,
+    metadata: dict[str, Any] | None,
+    noop_reason: str | None,
+) -> None:
+    _validate_opaque(user_id, "user_id", pattern=_USER_ID)
+    _validate_choice(operation, "operation", _EVOLUTION_OPERATIONS)
+    _validate_opaque(
+        idempotency_key,
+        "idempotency_key",
+        pattern=_IDEMPOTENCY_KEY,
+    )
+    if content is not None:
+        _validate_opaque(content, "content", maximum=4000)
+    if source is not None:
+        _validate_choice(source, "source", _EPISTEMIC_SOURCES)
+    if confidence is not None and (
+        isinstance(confidence, bool)
+        or not isinstance(confidence, (int, float))
+        or not 0 <= confidence <= 1
+    ):
+        raise ValueError("confidence must be between 0 and 1")
+    if action_relevant is not None and not isinstance(action_relevant, bool):
+        raise ValueError("action_relevant must be a boolean")
+    if (entity is None) != (attribute is None):
+        raise ValueError("entity and attribute must be supplied together")
+    if entity is not None:
+        _validate_opaque(entity, "entity", maximum=200)
+        _validate_opaque(attribute, "attribute", maximum=200)
+    if target_memory_id is not None:
+        _validate_opaque(
+            target_memory_id,
+            "target_memory_id",
+            maximum=256,
+        )
+    if noop_reason is not None:
+        _validate_opaque(noop_reason, "noop_reason", maximum=256)
+    if metadata is not None:
+        if (
+            not isinstance(metadata, dict)
+            or len(metadata) > 50
+            or any(
+                not isinstance(key, str) or _METADATA_KEY.fullmatch(key) is None
+                for key in metadata
+            )
+        ):
+            raise ValueError("metadata exceeds its structured bounds")
+        try:
+            encoded_metadata = json.dumps(
+                metadata,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            ).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("metadata must be JSON serializable") from exc
+        if len(encoded_metadata) > 16_384:
+            raise ValueError("metadata exceeds its structured bounds")
+
+    has_slot = entity is not None and attribute is not None
+    if operation in {"add", "update"}:
+        if content is None or source is None:
+            raise ValueError(f"{operation.upper()} requires content and source")
+        if noop_reason is not None:
+            raise ValueError("noop_reason is allowed only for NOOP")
+        if operation == "add" and target_memory_id is not None:
+            raise ValueError("ADD does not accept target_memory_id")
+        if operation == "update" and target_memory_id is None and not has_slot:
+            raise ValueError(
+                "UPDATE requires target_memory_id or entity+attribute"
+            )
+        return
+
+    if content is not None:
+        raise ValueError(f"{operation.upper()} does not accept content")
+    if any(
+        value is not None
+        for value in (source, confidence, action_relevant, metadata)
+    ):
+        raise ValueError(
+            f"{operation.upper()} does not accept write attributes"
+        )
+    if operation == "delete":
+        if target_memory_id is None and not has_slot:
+            raise ValueError(
+                "DELETE requires target_memory_id or entity+attribute"
+            )
+        if noop_reason is not None:
+            raise ValueError("noop_reason is allowed only for NOOP")
+        return
+    if noop_reason is None:
+        raise ValueError("NOOP requires noop_reason")
 
 
 class CloudClient:
@@ -163,6 +355,63 @@ class CloudClient:
             for memory in data["memories"]
         ]
 
+    async def evolve(
+        self,
+        user_id: str,
+        operation: EvolutionOperation,
+        *,
+        idempotency_key: str,
+        content: str | None = None,
+        source: EpistemicSource | None = None,
+        confidence: float | None = None,
+        action_relevant: bool | None = None,
+        entity: str | None = None,
+        attribute: str | None = None,
+        target_memory_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        noop_reason: str | None = None,
+        request_id: str | None = None,
+    ) -> EvolutionResult:
+        """Apply one explicit, idempotent factual-memory operation."""
+        _validate_evolve_input(
+            user_id,
+            operation,
+            idempotency_key=idempotency_key,
+            content=content,
+            source=source,
+            confidence=confidence,
+            action_relevant=action_relevant,
+            entity=entity,
+            attribute=attribute,
+            target_memory_id=target_memory_id,
+            metadata=metadata,
+            noop_reason=noop_reason,
+        )
+        body: dict[str, Any] = {
+            "user_id": user_id,
+            "operation": operation,
+        }
+        optional = {
+            "content": content,
+            "source": source,
+            "confidence": confidence,
+            "action_relevant": action_relevant,
+            "entity": entity,
+            "attribute": attribute,
+            "target_memory_id": target_memory_id,
+            "metadata": metadata,
+            "noop_reason": noop_reason,
+        }
+        body.update({key: value for key, value in optional.items() if value is not None})
+        data = await self._call(
+            "POST",
+            "/v1/evolve",
+            json=body,
+            request_id=request_id,
+            idempotency_key=idempotency_key,
+        )
+        return EvolutionResult.from_dict(data)
+
     async def extract_memories(
         self,
         user_id: str,
@@ -181,6 +430,19 @@ class CloudClient:
         can route on why formation stopped. Protocol/auth errors still raise
         ``ApiError``.
         """
+        _validate_formation_input(
+            user_id,
+            turns,
+            mode=mode,
+            source_id=source_id,
+            max_memories=max_memories,
+        )
+        if idempotency_key is not None:
+            _validate_opaque(
+                idempotency_key,
+                "idempotency_key",
+                pattern=_IDEMPOTENCY_KEY,
+            )
         body: dict[str, Any] = {
             "user_id": user_id,
             "turns": turns,
@@ -203,6 +465,12 @@ class CloudClient:
             raise ApiError(
                 response.status_code, "non_json", "non-JSON response"
             ) from None
+        if not isinstance(data, dict):
+            raise ApiError(
+                response.status_code,
+                "invalid_response",
+                "response body must be a JSON object",
+            )
         if "run_id" in data and "status" in data:
             return FormationResponse.from_dict(data)
         if not response.is_success:
@@ -232,6 +500,24 @@ class CloudClient:
         request_id: str | None = None,
     ) -> FormationJobSubmission:
         """Durably enqueue bounded structured turns for operated Formation."""
+        _validate_formation_input(
+            user_id,
+            turns,
+            mode=mode,
+            source_id=source_id,
+            max_memories=max_memories,
+        )
+        _validate_opaque(
+            idempotency_key,
+            "idempotency_key",
+            pattern=_IDEMPOTENCY_KEY,
+        )
+        if (
+            isinstance(deadline_seconds, bool)
+            or not isinstance(deadline_seconds, (int, float))
+            or not 0 < deadline_seconds <= 300
+        ):
+            raise ValueError("deadline_seconds must be greater than 0 and at most 300")
         body: dict[str, Any] = {
             "user_id": user_id,
             "turns": turns,
@@ -257,6 +543,7 @@ class CloudClient:
         request_id: str | None = None,
     ) -> FormationJob:
         """Poll one job; terminal candidates are decrypted only for its project."""
+        _validate_opaque(job_id, "job_id", pattern=_FORMATION_JOB_ID)
         data = await self._call(
             "GET",
             f"/v1/formation/jobs/{quote(job_id, safe='')}",
