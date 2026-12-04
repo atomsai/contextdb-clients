@@ -4,8 +4,45 @@ Give Node.js voice, support, and workflow agents persistent memory through the
 hosted ContextDB data plane.
 
 ```bash
-npm install @contextdb/cloud@0.2.0-alpha.2
+npm install @contextdb/cloud@0.3.0-alpha.1
 ```
+
+## 1-line drop-in OpenAI wrapper
+
+Wrap your OpenAI client (or use `withContextDBMessages` with Vercel AI SDK /
+Anthropic / custom loops) to inject token-budgeted context (`getContext`) with
+untrusted-data framing and enforce strict slot-scoped action checks:
+
+```ts
+import OpenAI from "openai";
+import { CloudClient, wrapOpenAI } from "@contextdb/cloud";
+
+const db = new CloudClient({
+  baseUrl: "https://api.contextdb.ai",
+  apiKey: process.env.CONTEXTDB_API_KEY!,
+});
+
+const openai = wrapOpenAI(new OpenAI(), db, {
+  userId: "caller-1",
+  sessionId: "call-456",
+});
+
+const resp = await openai.chat.completions.create({
+  model: "gpt-5-mini",
+  messages: [{ role: "user", content: "Book my preferred consultation slot." }],
+});
+
+const decision = await openai.contextdb.guardAction("book consultation", {
+  entity: "caller:1",
+  attribute: "preferred_slot",
+});
+```
+
+You can also pass `ttlSeconds` / `expiresAt` to `remember()` for managed
+expiration, and `requireSlot: true` to `evaluateAction()` to fail closed when
+`entity` and `attribute` are omitted.
+
+## Correct, retract, or deduplicate memory
 
 ```ts
 import { CloudClient } from "@contextdb/cloud";

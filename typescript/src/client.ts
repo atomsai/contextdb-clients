@@ -12,10 +12,13 @@ import {
   ActionDecision,
   ApiError,
   ConsistencyToken,
+  ContextPack,
+  EntityRelation,
   EpistemicSource,
   EvolutionOperation,
   EvolutionResult,
   ExecutionReceiptResponse,
+  ExperienceItem,
   ForgetResponse,
   FormationJob,
   FormationJobSubmission,
@@ -28,7 +31,13 @@ import {
   ReadConsistency,
   RecallResult,
   ReceiptStatus,
+  RelationUpsertResult,
   RememberItem,
+  TimelineEvent,
+  WorkingClearResult,
+  WorkingListResult,
+  WorkingPushResult,
+  WorkingReplaceResult,
   parseEvolutionResult,
   parseFormationJob,
   parseFormationJobSubmission,
@@ -345,6 +354,8 @@ export class CloudClient {
       actionRelevant?: boolean;
       entity?: string;
       attribute?: string;
+      ttlSeconds?: number;
+      expiresAt?: string;
       requestId?: string;
       idempotencyKey?: string;
     },
@@ -359,7 +370,11 @@ export class CloudClient {
       body.action_relevant = options.actionRelevant;
     if (options.entity !== undefined) body.entity = options.entity;
     if (options.attribute !== undefined) body.attribute = options.attribute;
-    const data = await this.call<{ memory: Memory } & ConsistencyToken>(
+    if (options.ttlSeconds !== undefined) body.ttl_seconds = options.ttlSeconds;
+    if (options.expiresAt !== undefined) body.expires_at = options.expiresAt;
+    const data = await this.call<
+      { memory: Memory; expires_at?: string | null } & ConsistencyToken
+    >(
       "POST",
       "/v1/remember",
       body,
@@ -371,6 +386,7 @@ export class CloudClient {
       ...data.memory,
       memory_version: data.memory_version,
       primary_wal_lsn: data.primary_wal_lsn,
+      expires_at: data.memory.expires_at ?? data.expires_at ?? null,
     };
   }
 
@@ -608,7 +624,13 @@ export class CloudClient {
   async recallForAction(
     userId: string,
     query: string,
-    options: { topK?: number; requestId?: string } = {},
+    options: {
+      topK?: number;
+      entity?: string;
+      attribute?: string;
+      requireSlot?: boolean;
+      requestId?: string;
+    } = {},
   ): Promise<Memory[]> {
     const decision = await this.evaluateAction(userId, query, options);
     return decision.memories;
@@ -617,12 +639,26 @@ export class CloudClient {
   async evaluateAction(
     userId: string,
     query: string,
-    options: { topK?: number; requestId?: string } = {},
+    options: {
+      topK?: number;
+      entity?: string;
+      attribute?: string;
+      requireSlot?: boolean;
+      requestId?: string;
+    } = {},
   ): Promise<ActionDecision> {
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      query,
+      top_k: options.topK ?? 5,
+    };
+    if (options.entity !== undefined) body.entity = options.entity;
+    if (options.attribute !== undefined) body.attribute = options.attribute;
+    if (options.requireSlot) body.require_slot = true;
     return this.call<ActionDecision>(
       "POST",
       "/v1/recall_for_action",
-      { user_id: userId, query, top_k: options.topK ?? 5 },
+      body,
       undefined,
       options.requestId,
     );
@@ -747,5 +783,397 @@ export class CloudClient {
       options.requestId,
       options.idempotencyKey,
     );
+  }
+
+  async getContext(
+    userId: string,
+    options?: {
+      query?: string;
+      sessionId?: string;
+      topK?: number;
+      maxContextTokens?: number;
+      includeWorking?: boolean;
+      includePending?: boolean;
+      includeExperiential?: boolean;
+      includeRelations?: boolean;
+      includeTimestamps?: boolean;
+      chronological?: boolean;
+      workingMaxTokens?: number;
+      asOf?: string;
+      entity?: string;
+      minConfidence?: number;
+      minMemoryVersion?: number;
+      minPrimaryWalLsn?: string;
+      readConsistency?: ReadConsistency;
+      requestId?: string;
+    },
+  ): Promise<ContextPack> {
+    const body: Record<string, unknown> = { user_id: userId };
+    if (options?.query !== undefined) body.query = options.query;
+    if (options?.sessionId !== undefined) body.session_id = options.sessionId;
+    if (options?.topK !== undefined) body.top_k = options.topK;
+    if (options?.maxContextTokens !== undefined)
+      body.max_context_tokens = options.maxContextTokens;
+    if (options?.includeWorking !== undefined)
+      body.include_working = options.includeWorking;
+    if (options?.includePending !== undefined)
+      body.include_pending = options.includePending;
+    if (options?.includeExperiential !== undefined)
+      body.include_experiential = options.includeExperiential;
+    if (options?.includeRelations !== undefined)
+      body.include_relations = options.includeRelations;
+    if (options?.includeTimestamps !== undefined)
+      body.include_timestamps = options.includeTimestamps;
+    if (options?.chronological !== undefined)
+      body.chronological = options.chronological;
+    if (options?.workingMaxTokens !== undefined)
+      body.working_max_tokens = options.workingMaxTokens;
+    if (options?.asOf !== undefined) body.as_of = options.asOf;
+    if (options?.entity !== undefined) body.entity = options.entity;
+    if (options?.minConfidence !== undefined)
+      body.min_confidence = options.minConfidence;
+    if (options?.minMemoryVersion !== undefined)
+      body.min_memory_version = options.minMemoryVersion;
+    if (options?.minPrimaryWalLsn !== undefined)
+      body.min_primary_wal_lsn = options.minPrimaryWalLsn;
+    if (
+      options?.readConsistency !== undefined &&
+      options.readConsistency !== "default"
+    ) {
+      body.read_consistency = options.readConsistency;
+    }
+    return this.call<ContextPack>(
+      "POST",
+      "/v1/context",
+      body,
+      undefined,
+      options?.requestId,
+    );
+  }
+
+  async workingPush(
+    userId: string,
+    sessionId: string,
+    content: string,
+    options?: {
+      maxTokens?: number;
+      pressureThreshold?: number;
+      metadata?: Record<string, unknown>;
+      requestId?: string;
+      idempotencyKey?: string;
+    },
+  ): Promise<WorkingPushResult> {
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      session_id: sessionId,
+      content,
+    };
+    if (options?.maxTokens !== undefined) body.max_tokens = options.maxTokens;
+    if (options?.pressureThreshold !== undefined)
+      body.pressure_threshold = options.pressureThreshold;
+    if (options?.metadata !== undefined) body.metadata = options.metadata;
+    return this.call<WorkingPushResult>(
+      "POST",
+      "/v1/working/push",
+      body,
+      undefined,
+      options?.requestId,
+      options?.idempotencyKey,
+    );
+  }
+
+  async workingReplace(
+    userId: string,
+    sessionId: string,
+    blockKey: string,
+    newText: string,
+    options?: {
+      oldText?: string;
+      source?: EpistemicSource;
+      createIfMissing?: boolean;
+      maxTokens?: number;
+      pressureThreshold?: number;
+      metadata?: Record<string, unknown>;
+      requestId?: string;
+      idempotencyKey?: string;
+    },
+  ): Promise<WorkingReplaceResult> {
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      session_id: sessionId,
+      block_key: blockKey,
+      new_text: newText,
+    };
+    if (options?.oldText !== undefined) body.old_text = options.oldText;
+    if (options?.source !== undefined) body.source = options.source;
+    if (options?.createIfMissing !== undefined)
+      body.create_if_missing = options.createIfMissing;
+    if (options?.maxTokens !== undefined) body.max_tokens = options.maxTokens;
+    if (options?.pressureThreshold !== undefined)
+      body.pressure_threshold = options.pressureThreshold;
+    if (options?.metadata !== undefined) body.metadata = options.metadata;
+    return this.call<WorkingReplaceResult>(
+      "POST",
+      "/v1/working/replace",
+      body,
+      undefined,
+      options?.requestId,
+      options?.idempotencyKey,
+    );
+  }
+
+  async workingList(
+    userId: string,
+    sessionId: string,
+    options?: {
+      maxContextTokens?: number;
+      maxTokens?: number;
+      pressureThreshold?: number;
+      requestId?: string;
+    },
+  ): Promise<WorkingListResult> {
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      session_id: sessionId,
+    };
+    if (options?.maxContextTokens !== undefined)
+      body.max_context_tokens = options.maxContextTokens;
+    if (options?.maxTokens !== undefined) body.max_tokens = options.maxTokens;
+    if (options?.pressureThreshold !== undefined)
+      body.pressure_threshold = options.pressureThreshold;
+    return this.call<WorkingListResult>(
+      "POST",
+      "/v1/working/list",
+      body,
+      undefined,
+      options?.requestId,
+    );
+  }
+
+  async workingClear(
+    userId: string,
+    sessionId: string,
+    options?: {
+      includePinned?: boolean;
+      requestId?: string;
+      idempotencyKey?: string;
+    },
+  ): Promise<WorkingClearResult> {
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      session_id: sessionId,
+    };
+    if (options?.includePinned !== undefined)
+      body.include_pinned = options.includePinned;
+    return this.call<WorkingClearResult>(
+      "POST",
+      "/v1/working/clear",
+      body,
+      undefined,
+      options?.requestId,
+      options?.idempotencyKey,
+    );
+  }
+
+  async upsertRelation(
+    userId: string,
+    subjectEntity: string,
+    relation: string,
+    objectEntity: string,
+    options?: {
+      source?: EpistemicSource;
+      confidence?: number;
+      supersedeRelations?: string[];
+      metadata?: Record<string, unknown>;
+      requestId?: string;
+      idempotencyKey?: string;
+    },
+  ): Promise<RelationUpsertResult> {
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      subject_entity: subjectEntity,
+      relation,
+      object_entity: objectEntity,
+    };
+    if (options?.source !== undefined) body.source = options.source;
+    if (options?.confidence !== undefined) body.confidence = options.confidence;
+    if (options?.supersedeRelations !== undefined)
+      body.supersede_relations = options.supersedeRelations;
+    if (options?.metadata !== undefined) body.metadata = options.metadata;
+    return this.call<RelationUpsertResult>(
+      "POST",
+      "/v1/relations",
+      body,
+      undefined,
+      options?.requestId,
+      options?.idempotencyKey,
+    );
+  }
+
+  async listRelations(
+    userId: string,
+    options?: {
+      entity?: string;
+      relation?: string;
+      asOf?: string;
+      limit?: number;
+      requestId?: string;
+    },
+  ): Promise<EntityRelation[]> {
+    const body: Record<string, unknown> = { user_id: userId };
+    if (options?.entity !== undefined) body.entity = options.entity;
+    if (options?.relation !== undefined) body.relation = options.relation;
+    if (options?.asOf !== undefined) body.as_of = options.asOf;
+    if (options?.limit !== undefined) body.limit = options.limit;
+    const data = await this.call<{ relations: EntityRelation[] }>(
+      "POST",
+      "/v1/relations/list",
+      body,
+      undefined,
+      options?.requestId,
+    );
+    return data.relations;
+  }
+
+  async recordTrajectory(
+    userId: string,
+    action: string,
+    outcome: string,
+    options?: {
+      success?: boolean;
+      sessionId?: string;
+      context?: Record<string, unknown>;
+      requestId?: string;
+      idempotencyKey?: string;
+    },
+  ): Promise<ExperienceItem> {
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      action,
+      outcome,
+    };
+    if (options?.success !== undefined) body.success = options.success;
+    if (options?.sessionId !== undefined) body.session_id = options.sessionId;
+    if (options?.context !== undefined) body.context = options.context;
+    const data = await this.call<{ experience: ExperienceItem } & ConsistencyToken>(
+      "POST",
+      "/v1/experience/trajectory",
+      body,
+      undefined,
+      options?.requestId,
+      options?.idempotencyKey,
+    );
+    return {
+      ...data.experience,
+      memory_version: data.memory_version,
+      primary_wal_lsn: data.primary_wal_lsn,
+    };
+  }
+
+  async recordReflection(
+    userId: string,
+    trajectoryId: string,
+    insight: string,
+    options?: {
+      metadata?: Record<string, unknown>;
+      requestId?: string;
+      idempotencyKey?: string;
+    },
+  ): Promise<ExperienceItem> {
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      trajectory_id: trajectoryId,
+      insight,
+    };
+    if (options?.metadata !== undefined) body.metadata = options.metadata;
+    const data = await this.call<{ experience: ExperienceItem } & ConsistencyToken>(
+      "POST",
+      "/v1/experience/reflection",
+      body,
+      undefined,
+      options?.requestId,
+      options?.idempotencyKey,
+    );
+    return {
+      ...data.experience,
+      memory_version: data.memory_version,
+      primary_wal_lsn: data.primary_wal_lsn,
+    };
+  }
+
+  async recallExperience(
+    userId: string,
+    options?: {
+      query?: string;
+      topK?: number;
+      kind?: "trajectory" | "reflection";
+      requestId?: string;
+    },
+  ): Promise<ExperienceItem[]> {
+    const body: Record<string, unknown> = { user_id: userId };
+    if (options?.query !== undefined) body.query = options.query;
+    if (options?.topK !== undefined) body.top_k = options.topK;
+    if (options?.kind !== undefined) body.kind = options.kind;
+    const data = await this.call<{ experiences: ExperienceItem[] }>(
+      "POST",
+      "/v1/experience/recall",
+      body,
+      undefined,
+      options?.requestId,
+    );
+    return data.experiences;
+  }
+
+  async listMemories(
+    userId: string,
+    options?: {
+      entity?: string;
+      attribute?: string;
+      asOf?: string;
+      limit?: number;
+      requestId?: string;
+    },
+  ): Promise<Memory[]> {
+    const body: Record<string, unknown> = { user_id: userId };
+    if (options?.entity !== undefined) body.entity = options.entity;
+    if (options?.attribute !== undefined) body.attribute = options.attribute;
+    if (options?.asOf !== undefined) body.as_of = options.asOf;
+    if (options?.limit !== undefined) body.limit = options.limit;
+    const data = await this.call<{ memories: Memory[] }>(
+      "POST",
+      "/v1/memories/list",
+      body,
+      undefined,
+      options?.requestId,
+    );
+    return data.memories;
+  }
+
+  async timeline(
+    userId: string,
+    options?: {
+      entity?: string;
+      start?: string;
+      end?: string;
+      memoryTypes?: Array<"factual" | "experiential" | "working">;
+      limit?: number;
+      requestId?: string;
+    },
+  ): Promise<TimelineEvent[]> {
+    const body: Record<string, unknown> = { user_id: userId };
+    if (options?.entity !== undefined) body.entity = options.entity;
+    if (options?.start !== undefined) body.start = options.start;
+    if (options?.end !== undefined) body.end = options.end;
+    if (options?.memoryTypes !== undefined)
+      body.memory_types = options.memoryTypes;
+    if (options?.limit !== undefined) body.limit = options.limit;
+    const data = await this.call<{ events: TimelineEvent[] }>(
+      "POST",
+      "/v1/timeline",
+      body,
+      undefined,
+      options?.requestId,
+    );
+    return data.events;
   }
 }

@@ -122,7 +122,7 @@ Learn more at [contextdb.ai/evals](https://contextdb.ai/evals) and in the
 ## Python
 
 ```bash
-pip install contextdb-cloud-client==0.2.0a2
+pip install contextdb-cloud-client==0.3.0a1
 ```
 
 ```python
@@ -147,7 +147,7 @@ async with CloudClient(
 ## TypeScript
 
 ```bash
-npm install @contextdb/cloud@0.2.0-alpha.2
+npm install @contextdb/cloud@0.3.0-alpha.1
 ```
 
 ```ts

@@ -142,10 +142,17 @@ class LocalClient:
         query: str,
         *,
         top_k: int = 5,
+        entity: str | None = None,
+        attribute: str | None = None,
         request_id: str | None = None,
     ) -> list[Memory]:
+        slot = (
+            {"entity": entity, "attribute": attribute}
+            if entity is not None or attribute is not None
+            else {}
+        )
         items = await self._db.factual.recall_for_action(
-            query, top_k=top_k, user_id=user_id
+            query, top_k=top_k, user_id=user_id, **slot
         )
         return [_from_item(m) for m in items]
 
