@@ -35,6 +35,7 @@ export interface Memory {
   superseded_by: string | null;
   memory_version?: number;
   primary_wal_lsn?: string | null;
+  expires_at?: string | null;
 }
 
 export interface EvolutionResult extends ConsistencyToken {
@@ -62,6 +63,120 @@ export interface ActionDecision {
   outcome: ActionOutcome;
   memories: Memory[];
   pending_confirmation_ids: string[];
+  slot_scoped?: boolean;
+  slot_unscoped?: boolean;
+  warning?: string;
+}
+
+export interface WorkingItem {
+  id: string;
+  user_id: string | null;
+  session_id: string;
+  content: string;
+  block_key: string | null;
+  pinned: boolean;
+  source?: EpistemicSource;
+  metadata: Record<string, unknown>;
+  injection_suspect: boolean;
+  created_at: string;
+}
+
+export interface WorkingPushResult extends ConsistencyToken {
+  item: WorkingItem;
+  evicted_ids: string[];
+  token_count: number;
+  budget_utilization: number;
+  memory_pressure: boolean;
+  eviction_candidates: string[];
+}
+
+export interface WorkingReplaceResult extends ConsistencyToken {
+  item: WorkingItem;
+  replaced_id: string | null;
+  token_count: number;
+  budget_utilization: number;
+  memory_pressure: boolean;
+  eviction_candidates: string[];
+}
+
+export interface WorkingListResult {
+  session_id: string;
+  context: string;
+  items: WorkingItem[];
+  token_count: number;
+  budget_utilization: number;
+  memory_pressure: boolean;
+  eviction_candidates: string[];
+}
+
+export interface WorkingClearResult extends ConsistencyToken {
+  session_id: string;
+  deleted: number;
+}
+
+export interface EntityRelation {
+  id: string;
+  user_id: string | null;
+  subject_entity: string;
+  relation: string;
+  object_entity: string;
+  content: string;
+  source: EpistemicSource;
+  confidence: number;
+  valid_from: string | null;
+  valid_to: string | null;
+  superseded_by: string | null;
+  created_at: string;
+}
+
+export interface RelationUpsertResult extends ConsistencyToken {
+  relation: EntityRelation;
+  superseded_ids: string[];
+}
+
+export interface ExperienceItem {
+  id: string;
+  user_id: string | null;
+  kind: "trajectory" | "reflection";
+  content: string;
+  action: string | null;
+  outcome: string | null;
+  success: boolean | null;
+  reflection_on: string | null;
+  session_id: string | null;
+  context: Record<string, unknown>;
+  injection_suspect: boolean;
+  event_time: string | null;
+  created_at: string;
+  memory_version?: number;
+  primary_wal_lsn?: string | null;
+}
+
+export interface TimelineEvent extends Memory {
+  memory_type: "factual" | "experiential" | "working";
+  session_id: string | null;
+  event_time: string | null;
+  created_at: string;
+}
+
+export interface ContextPack {
+  context: string;
+  memories: Memory[];
+  working_memories: WorkingItem[];
+  pending_confirmations: Memory[];
+  relations: EntityRelation[];
+  experiential_memories: ExperienceItem[];
+  counts: {
+    factual: number;
+    working: number;
+    pending_confirmations: number;
+    relations: number;
+    experiential: number;
+  };
+  truncated: boolean;
+  omitted_counts: Record<string, number>;
+  memory_pressure: boolean;
+  eviction_candidates: string[];
 }
 
 export type ReceiptStatus = "succeeded" | "failed" | "skipped";

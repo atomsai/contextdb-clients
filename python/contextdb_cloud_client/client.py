@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import quote
 
@@ -19,10 +20,13 @@ import httpx
 from contextdb_cloud_client.types import (
     ActionDecision,
     ApiError,
+    ContextPack,
+    EntityRelation,
     EpistemicSource,
     EvolutionOperation,
     EvolutionResult,
     ExecutionReceiptResponse,
+    ExperienceItem,
     ForgetResponse,
     FormationJob,
     FormationJobSubmission,
@@ -34,6 +38,12 @@ from contextdb_cloud_client.types import (
     Ready,
     RecallResult,
     ReceiptStatus,
+    RelationUpsertResult,
+    TimelineEvent,
+    WorkingClearResult,
+    WorkingListResult,
+    WorkingPushResult,
+    WorkingReplaceResult,
 )
 
 _USER_ID = re.compile(r"^[A-Za-z0-9._:@+\-]{1,128}$")
@@ -312,6 +322,8 @@ class CloudClient:
         action_relevant: bool | None = None,
         entity: str | None = None,
         attribute: str | None = None,
+        ttl_seconds: int | None = None,
+        expires_at: str | None = None,
         request_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> Memory:
@@ -325,6 +337,10 @@ class CloudClient:
             body["entity"] = entity
         if attribute is not None:
             body["attribute"] = attribute
+        if ttl_seconds is not None:
+            body["ttl_seconds"] = ttl_seconds
+        if expires_at is not None:
+            body["expires_at"] = expires_at
         data = await self._call(
             "POST",
             "/v1/remember",
@@ -609,13 +625,23 @@ class CloudClient:
         query: str,
         *,
         top_k: int = 5,
+        entity: str | None = None,
+        attribute: str | None = None,
+        require_slot: bool = False,
         request_id: str | None = None,
     ) -> ActionDecision:
         """Return the durable action decision and its receipt target."""
+        body: dict[str, Any] = {"user_id": user_id, "query": query, "top_k": top_k}
+        if entity is not None:
+            body["entity"] = entity
+        if attribute is not None:
+            body["attribute"] = attribute
+        if require_slot:
+            body["require_slot"] = True
         data = await self._call(
             "POST",
             "/v1/recall_for_action",
-            json={"user_id": user_id, "query": query, "top_k": top_k},
+            json=body,
             request_id=request_id,
         )
         return ActionDecision.from_dict(data)
@@ -730,3 +756,374 @@ class CloudClient:
             idempotency_key=idempotency_key,
         )
         return ExecutionReceiptResponse.from_dict(data)
+
+    async def get_context(
+        self,
+        user_id: str,
+        *,
+        query: str | None = None,
+        session_id: str | None = None,
+        top_k: int = 10,
+        max_context_tokens: int = 1024,
+        include_working: bool = True,
+        include_pending: bool = True,
+        include_experiential: bool = False,
+        include_relations: bool = True,
+        include_timestamps: bool = True,
+        chronological: bool = True,
+        as_of: str | None = None,
+        entity: str | None = None,
+        min_confidence: float | None = None,
+        working_max_tokens: int = 4000,
+        min_memory_version: int | None = None,
+        min_primary_wal_lsn: str | None = None,
+        read_consistency: ReadConsistency = "default",
+        request_id: str | None = None,
+    ) -> ContextPack:
+        """Assemble one turn-start context continuity bundle for a user."""
+        body: dict[str, Any] = {
+            "user_id": user_id,
+            "top_k": top_k,
+            "max_context_tokens": max_context_tokens,
+            "include_working": include_working,
+            "include_pending": include_pending,
+            "include_experiential": include_experiential,
+            "include_relations": include_relations,
+            "include_timestamps": include_timestamps,
+            "chronological": chronological,
+            "working_max_tokens": working_max_tokens,
+        }
+        optional = {
+            "query": query,
+            "session_id": session_id,
+            "as_of": as_of,
+            "entity": entity,
+            "min_confidence": min_confidence,
+            "min_memory_version": min_memory_version,
+            "min_primary_wal_lsn": min_primary_wal_lsn,
+        }
+        body.update({k: v for k, v in optional.items() if v is not None})
+        if read_consistency != "default":
+            body["read_consistency"] = read_consistency
+        data = await self._call("POST", "/v1/context", json=body, request_id=request_id)
+        return ContextPack.from_dict(data)
+
+    async def working_push(
+        self,
+        user_id: str,
+        session_id: str,
+        content: str,
+        *,
+        max_tokens: int = 4000,
+        pressure_threshold: float = 0.8,
+        metadata: dict[str, Any] | None = None,
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> WorkingPushResult:
+        """Append one token-budgeted working-memory note to a session."""
+        body: dict[str, Any] = {
+            "user_id": user_id,
+            "session_id": session_id,
+            "content": content,
+            "max_tokens": max_tokens,
+            "pressure_threshold": pressure_threshold,
+        }
+        if metadata is not None:
+            body["metadata"] = metadata
+        data = await self._call(
+            "POST",
+            "/v1/working/push",
+            json=body,
+            request_id=request_id,
+            idempotency_key=idempotency_key,
+        )
+        return WorkingPushResult.from_dict(data)
+
+    async def working_replace(
+        self,
+        user_id: str,
+        session_id: str,
+        block_key: str,
+        new_text: str,
+        *,
+        old_text: str | None = None,
+        source: EpistemicSource = "user_stated",
+        create_if_missing: bool = True,
+        max_tokens: int = 4000,
+        pressure_threshold: float = 0.8,
+        metadata: dict[str, Any] | None = None,
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> WorkingReplaceResult:
+        """Create or perform an audited in-place edit on a pinned working block."""
+        body: dict[str, Any] = {
+            "user_id": user_id,
+            "session_id": session_id,
+            "block_key": block_key,
+            "new_text": new_text,
+            "source": source,
+            "create_if_missing": create_if_missing,
+            "max_tokens": max_tokens,
+            "pressure_threshold": pressure_threshold,
+        }
+        if old_text is not None:
+            body["old_text"] = old_text
+        if metadata is not None:
+            body["metadata"] = metadata
+        data = await self._call(
+            "POST",
+            "/v1/working/replace",
+            json=body,
+            request_id=request_id,
+            idempotency_key=idempotency_key,
+        )
+        return WorkingReplaceResult.from_dict(data)
+
+    async def working_list(
+        self,
+        user_id: str,
+        session_id: str,
+        *,
+        max_context_tokens: int = 4000,
+        max_tokens: int = 4000,
+        pressure_threshold: float = 0.8,
+        request_id: str | None = None,
+    ) -> WorkingListResult:
+        """List active session working-memory notes and rendered window."""
+        data = await self._call(
+            "POST",
+            "/v1/working/list",
+            json={
+                "user_id": user_id,
+                "session_id": session_id,
+                "max_context_tokens": max_context_tokens,
+                "max_tokens": max_tokens,
+                "pressure_threshold": pressure_threshold,
+            },
+            request_id=request_id,
+        )
+        return WorkingListResult.from_dict(data)
+
+    async def working_clear(
+        self,
+        user_id: str,
+        session_id: str,
+        *,
+        include_pinned: bool = True,
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> WorkingClearResult:
+        """Clear one session's working memory for this user."""
+        data = await self._call(
+            "POST",
+            "/v1/working/clear",
+            json={
+                "user_id": user_id,
+                "session_id": session_id,
+                "include_pinned": include_pinned,
+            },
+            request_id=request_id,
+            idempotency_key=idempotency_key,
+        )
+        return WorkingClearResult.from_dict(data)
+
+    async def upsert_relation(
+        self,
+        user_id: str,
+        subject_entity: str,
+        relation: str,
+        object_entity: str,
+        *,
+        source: EpistemicSource = "user_stated",
+        confidence: float | None = None,
+        supersede_relations: Sequence[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> RelationUpsertResult:
+        """Store a sourced 1-hop entity relation, optionally superseding prior edges."""
+        body: dict[str, Any] = {
+            "user_id": user_id,
+            "subject_entity": subject_entity,
+            "relation": relation,
+            "object_entity": object_entity,
+            "source": source,
+        }
+        if confidence is not None:
+            body["confidence"] = confidence
+        if supersede_relations:
+            body["supersede_relations"] = list(supersede_relations)
+        if metadata is not None:
+            body["metadata"] = metadata
+        data = await self._call(
+            "POST",
+            "/v1/relations",
+            json=body,
+            request_id=request_id,
+            idempotency_key=idempotency_key,
+        )
+        return RelationUpsertResult.from_dict(data)
+
+    async def list_relations(
+        self,
+        user_id: str,
+        *,
+        entity: str | None = None,
+        relation: str | None = None,
+        as_of: str | None = None,
+        limit: int = 50,
+        request_id: str | None = None,
+    ) -> list[EntityRelation]:
+        """List active 1-hop entity relations for this user partition."""
+        body: dict[str, Any] = {"user_id": user_id, "limit": limit}
+        if entity is not None:
+            body["entity"] = entity
+        if relation is not None:
+            body["relation"] = relation
+        if as_of is not None:
+            body["as_of"] = as_of
+        data = await self._call(
+            "POST",
+            "/v1/relations/list",
+            json=body,
+            request_id=request_id,
+        )
+        return [EntityRelation.from_dict(item) for item in data["relations"]]
+
+    async def record_trajectory(
+        self,
+        user_id: str,
+        action: str,
+        outcome: str,
+        *,
+        success: bool | None = None,
+        session_id: str | None = None,
+        context: dict[str, Any] | None = None,
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> ExperienceItem:
+        """Record an agent action and outcome trajectory."""
+        body: dict[str, Any] = {
+            "user_id": user_id,
+            "action": action,
+            "outcome": outcome,
+        }
+        if success is not None:
+            body["success"] = success
+        if session_id is not None:
+            body["session_id"] = session_id
+        if context is not None:
+            body["context"] = context
+        data = await self._call(
+            "POST",
+            "/v1/experience/trajectory",
+            json=body,
+            request_id=request_id,
+            idempotency_key=idempotency_key,
+        )
+        return ExperienceItem.from_dict(data["experience"], data)
+
+    async def record_reflection(
+        self,
+        user_id: str,
+        trajectory_id: str,
+        insight: str,
+        *,
+        metadata: dict[str, Any] | None = None,
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> ExperienceItem:
+        """Attach a post-hoc reflection to an existing trajectory."""
+        body: dict[str, Any] = {
+            "user_id": user_id,
+            "trajectory_id": trajectory_id,
+            "insight": insight,
+        }
+        if metadata is not None:
+            body["metadata"] = metadata
+        data = await self._call(
+            "POST",
+            "/v1/experience/reflection",
+            json=body,
+            request_id=request_id,
+            idempotency_key=idempotency_key,
+        )
+        return ExperienceItem.from_dict(data["experience"], data)
+
+    async def recall_experience(
+        self,
+        user_id: str,
+        *,
+        query: str | None = None,
+        top_k: int = 5,
+        kind: str | None = None,
+        request_id: str | None = None,
+    ) -> list[ExperienceItem]:
+        """Recall similar or recent trajectories and reflections."""
+        body: dict[str, Any] = {"user_id": user_id, "top_k": top_k}
+        if query is not None:
+            body["query"] = query
+        if kind is not None:
+            body["kind"] = kind
+        data = await self._call(
+            "POST",
+            "/v1/experience/recall",
+            json=body,
+            request_id=request_id,
+        )
+        return [ExperienceItem.from_dict(item) for item in data["experiences"]]
+
+    async def list_memories(
+        self,
+        user_id: str,
+        *,
+        entity: str | None = None,
+        attribute: str | None = None,
+        as_of: str | None = None,
+        limit: int = 50,
+        request_id: str | None = None,
+    ) -> list[Memory]:
+        """List active factual memories for a user partition."""
+        body: dict[str, Any] = {"user_id": user_id, "limit": limit}
+        if entity is not None:
+            body["entity"] = entity
+        if attribute is not None:
+            body["attribute"] = attribute
+        if as_of is not None:
+            body["as_of"] = as_of
+        data = await self._call(
+            "POST",
+            "/v1/memories/list",
+            json=body,
+            request_id=request_id,
+        )
+        return [Memory.from_dict(m) for m in data["memories"]]
+
+    async def timeline(
+        self,
+        user_id: str,
+        *,
+        entity: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        memory_types: list[str] | None = None,
+        limit: int = 50,
+        request_id: str | None = None,
+    ) -> list[TimelineEvent]:
+        """Return a chronological customer timeline across memory types."""
+        body: dict[str, Any] = {"user_id": user_id, "limit": limit}
+        if entity is not None:
+            body["entity"] = entity
+        if start is not None:
+            body["start"] = start
+        if end is not None:
+            body["end"] = end
+        if memory_types is not None:
+            body["memory_types"] = memory_types
+        data = await self._call(
+            "POST",
+            "/v1/timeline",
+            json=body,
+            request_id=request_id,
+        )
+        return [TimelineEvent.from_dict(event) for event in data["events"]]

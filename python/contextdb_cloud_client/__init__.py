@@ -1,7 +1,6 @@
 """contextdb-cloud-client — remote client for the ContextDB Cloud data plane.
 
-Hosted alpha. Not production-ready. The API key is a server credential;
-never ship it in a browser or client-side code.
+The API key is a server credential; never ship it in a browser or client-side code.
 """
 
 from contextdb_cloud_client.client import CloudClient
@@ -11,12 +10,15 @@ from contextdb_cloud_client.types import (
     ActionOutcome,
     ApiError,
     ConsistencyToken,
+    ContextPack,
+    EntityRelation,
     EpistemicSource,
     EvolutionOperation,
     EvolutionOutcome,
     EvolutionResult,
     ExecutionReceipt,
     ExecutionReceiptResponse,
+    ExperienceItem,
     ForgetMode,
     ForgetResponse,
     FormationAttemptStatus,
@@ -39,9 +41,21 @@ from contextdb_cloud_client.types import (
     Ready,
     RecallResult,
     ReceiptStatus,
+    RelationUpsertResult,
+    TimelineEvent,
+    WorkingClearResult,
+    WorkingItem,
+    WorkingListResult,
+    WorkingPushResult,
+    WorkingReplaceResult,
+)
+from contextdb_cloud_client.wrappers import (
+    ContextDBTurnHelper,
+    format_context_system_message,
+    wrap_openai,
 )
 
-__version__ = "0.2.0a2"
+__version__ = "0.3.0a1"
 
 __all__ = [
     "ActionDecision",
@@ -49,12 +63,16 @@ __all__ = [
     "ApiError",
     "CloudClient",
     "ConsistencyToken",
+    "ContextDBTurnHelper",
+    "ContextPack",
+    "EntityRelation",
     "EpistemicSource",
     "EvolutionOperation",
     "EvolutionOutcome",
     "EvolutionResult",
     "ExecutionReceipt",
     "ExecutionReceiptResponse",
+    "ExperienceItem",
     "ForgetMode",
     "ForgetResponse",
     "FormationAttemptStatus",
@@ -78,5 +96,14 @@ __all__ = [
     "Ready",
     "RecallResult",
     "ReceiptStatus",
+    "RelationUpsertResult",
+    "TimelineEvent",
+    "WorkingClearResult",
+    "WorkingItem",
+    "WorkingListResult",
+    "WorkingPushResult",
+    "WorkingReplaceResult",
     "__version__",
+    "format_context_system_message",
+    "wrap_openai",
 ]

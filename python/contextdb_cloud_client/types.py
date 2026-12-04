@@ -306,6 +306,7 @@ class Memory:
     superseded_by: str | None
     memory_version: int | None = None
     primary_wal_lsn: str | None = None
+    expires_at: str | None = None
 
     @classmethod
     def from_dict(
@@ -336,6 +337,7 @@ class Memory:
                 else None
             ),
             primary_wal_lsn=token.get("primary_wal_lsn"),
+            expires_at=data.get("expires_at") or token.get("expires_at"),
         )
 
 
@@ -422,9 +424,12 @@ class ActionDecision:
     outcome: ActionOutcome
     memories: list[Memory]
     pending_confirmation_ids: list[str]
+    slot_scoped: bool | None = None
+    warning: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ActionDecision:
+        raw_scoped = data.get("slot_scoped")
         return cls(
             decision_id=str(data["decision_id"]),
             outcome=data["outcome"],
@@ -433,6 +438,8 @@ class ActionDecision:
                 str(memory_id)
                 for memory_id in data["pending_confirmation_ids"]
             ],
+            slot_scoped=bool(raw_scoped) if raw_scoped is not None else None,
+            warning=str(data["warning"]) if data.get("warning") is not None else None,
         )
 
 
@@ -1225,4 +1232,291 @@ class FormationJob:
                 else None
             ),
             request_id=_required_string(data["request_id"], "request_id"),
+        )
+
+
+@dataclass(frozen=True)
+class WorkingItem:
+    id: str
+    user_id: str | None
+    session_id: str
+    content: str
+    metadata: dict[str, Any]
+    injection_suspect: bool
+    created_at: str
+    block_key: str | None = None
+    pinned: bool = False
+    source: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> WorkingItem:
+        return cls(
+            id=str(data["id"]),
+            user_id=data.get("user_id"),
+            session_id=str(data["session_id"]),
+            content=str(data["content"]),
+            metadata=dict(data.get("metadata") or {}),
+            injection_suspect=bool(data["injection_suspect"]),
+            created_at=str(data["created_at"]),
+            block_key=data.get("block_key"),
+            pinned=bool(data.get("pinned", False)),
+            source=data.get("source"),
+        )
+
+
+@dataclass(frozen=True)
+class WorkingPushResult:
+    item: WorkingItem
+    evicted_ids: list[str]
+    token_count: int
+    memory_version: int
+    primary_wal_lsn: str | None
+    budget_utilization: float = 0.0
+    memory_pressure: bool = False
+    eviction_candidates: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> WorkingPushResult:
+        return cls(
+            item=WorkingItem.from_dict(data["item"]),
+            evicted_ids=[str(item_id) for item_id in data["evicted_ids"]],
+            token_count=int(data["token_count"]),
+            memory_version=int(data["memory_version"]),
+            primary_wal_lsn=data.get("primary_wal_lsn"),
+            budget_utilization=float(data.get("budget_utilization", 0.0)),
+            memory_pressure=bool(data.get("memory_pressure", False)),
+            eviction_candidates=[
+                str(item_id) for item_id in data.get("eviction_candidates") or []
+            ],
+        )
+
+
+@dataclass(frozen=True)
+class WorkingReplaceResult:
+    item: WorkingItem
+    replaced_id: str | None
+    token_count: int
+    memory_version: int
+    primary_wal_lsn: str | None
+    budget_utilization: float = 0.0
+    memory_pressure: bool = False
+    eviction_candidates: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> WorkingReplaceResult:
+        return cls(
+            item=WorkingItem.from_dict(data["item"]),
+            replaced_id=data.get("replaced_id"),
+            token_count=int(data["token_count"]),
+            memory_version=int(data["memory_version"]),
+            primary_wal_lsn=data.get("primary_wal_lsn"),
+            budget_utilization=float(data.get("budget_utilization", 0.0)),
+            memory_pressure=bool(data.get("memory_pressure", False)),
+            eviction_candidates=[
+                str(item_id) for item_id in data.get("eviction_candidates") or []
+            ],
+        )
+
+
+@dataclass(frozen=True)
+class WorkingListResult:
+    session_id: str
+    context: str
+    items: list[WorkingItem]
+    token_count: int = 0
+    budget_utilization: float = 0.0
+    memory_pressure: bool = False
+    eviction_candidates: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> WorkingListResult:
+        return cls(
+            session_id=str(data["session_id"]),
+            context=str(data["context"]),
+            items=[WorkingItem.from_dict(item) for item in data["items"]],
+            token_count=int(data.get("token_count", 0)),
+            budget_utilization=float(data.get("budget_utilization", 0.0)),
+            memory_pressure=bool(data.get("memory_pressure", False)),
+            eviction_candidates=[
+                str(item_id) for item_id in data.get("eviction_candidates") or []
+            ],
+        )
+
+
+@dataclass(frozen=True)
+class WorkingClearResult:
+    session_id: str
+    deleted: int
+    memory_version: int
+    primary_wal_lsn: str | None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> WorkingClearResult:
+        return cls(
+            session_id=str(data["session_id"]),
+            deleted=int(data["deleted"]),
+            memory_version=int(data["memory_version"]),
+            primary_wal_lsn=data.get("primary_wal_lsn"),
+        )
+
+
+@dataclass(frozen=True)
+class EntityRelation:
+    id: str
+    user_id: str | None
+    subject_entity: str
+    relation: str
+    object_entity: str
+    content: str
+    source: str
+    confidence: float
+    valid_from: str | None
+    valid_to: str | None
+    superseded_by: str | None
+    created_at: str
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> EntityRelation:
+        return cls(
+            id=str(data["id"]),
+            user_id=data.get("user_id"),
+            subject_entity=str(data["subject_entity"]),
+            relation=str(data["relation"]),
+            object_entity=str(data["object_entity"]),
+            content=str(data["content"]),
+            source=str(data["source"]),
+            confidence=float(data["confidence"]),
+            valid_from=data.get("valid_from"),
+            valid_to=data.get("valid_to"),
+            superseded_by=data.get("superseded_by"),
+            created_at=str(data["created_at"]),
+        )
+
+
+@dataclass(frozen=True)
+class RelationUpsertResult:
+    relation: EntityRelation
+    superseded_ids: list[str]
+    memory_version: int
+    primary_wal_lsn: str | None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> RelationUpsertResult:
+        return cls(
+            relation=EntityRelation.from_dict(data["relation"]),
+            superseded_ids=[str(item_id) for item_id in data.get("superseded_ids") or []],
+            memory_version=int(data["memory_version"]),
+            primary_wal_lsn=data.get("primary_wal_lsn"),
+        )
+
+
+@dataclass(frozen=True)
+class ExperienceItem:
+    id: str
+    user_id: str | None
+    kind: Literal["trajectory", "reflection"]
+    content: str
+    action: str | None
+    outcome: str | None
+    success: bool | None
+    reflection_on: str | None
+    session_id: str | None
+    context: dict[str, Any]
+    injection_suspect: bool
+    event_time: str | None
+    created_at: str
+    memory_version: int | None = None
+    primary_wal_lsn: str | None = None
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: dict[str, Any],
+        consistency: dict[str, Any] | None = None,
+    ) -> ExperienceItem:
+        token = consistency or {}
+        return cls(
+            id=str(data["id"]),
+            user_id=data.get("user_id"),
+            kind=data["kind"],
+            content=str(data["content"]),
+            action=data.get("action"),
+            outcome=data.get("outcome"),
+            success=data.get("success"),
+            reflection_on=data.get("reflection_on"),
+            session_id=data.get("session_id"),
+            context=dict(data.get("context") or {}),
+            injection_suspect=bool(data["injection_suspect"]),
+            event_time=data.get("event_time"),
+            created_at=str(data["created_at"]),
+            memory_version=(
+                int(token["memory_version"])
+                if token.get("memory_version") is not None
+                else None
+            ),
+            primary_wal_lsn=token.get("primary_wal_lsn"),
+        )
+
+
+@dataclass(frozen=True)
+class TimelineEvent:
+    memory: Memory
+    memory_type: str
+    session_id: str | None
+    event_time: str | None
+    created_at: str
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> TimelineEvent:
+        return cls(
+            memory=Memory.from_dict(data),
+            memory_type=str(data["memory_type"]),
+            session_id=data.get("session_id"),
+            event_time=data.get("event_time"),
+            created_at=str(data["created_at"]),
+        )
+
+
+@dataclass(frozen=True)
+class ContextPack:
+    context: str
+    memories: list[Memory]
+    working_memories: list[WorkingItem]
+    pending_confirmations: list[Memory]
+    experiential_memories: list[ExperienceItem]
+    counts: dict[str, int]
+    relations: list[EntityRelation] = field(default_factory=list)
+    truncated: bool = False
+    omitted_counts: dict[str, int] = field(default_factory=dict)
+    memory_pressure: bool = False
+    eviction_candidates: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ContextPack:
+        return cls(
+            context=str(data["context"]),
+            memories=[Memory.from_dict(m) for m in data["memories"]],
+            working_memories=[
+                WorkingItem.from_dict(item) for item in data["working_memories"]
+            ],
+            pending_confirmations=[
+                Memory.from_dict(m) for m in data["pending_confirmations"]
+            ],
+            experiential_memories=[
+                ExperienceItem.from_dict(item)
+                for item in data["experiential_memories"]
+            ],
+            counts={str(k): int(v) for k, v in data["counts"].items()},
+            relations=[
+                EntityRelation.from_dict(item)
+                for item in data.get("relations") or []
+            ],
+            truncated=bool(data.get("truncated", False)),
+            omitted_counts={
+                str(k): int(v) for k, v in (data.get("omitted_counts") or {}).items()
+            },
+            memory_pressure=bool(data.get("memory_pressure", False)),
+            eviction_candidates=[
+                str(item_id) for item_id in data.get("eviction_candidates") or []
+            ],
         )

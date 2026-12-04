@@ -1,5 +1,18 @@
 export { CloudClient } from "./client.js";
-export type { CloudClientOptions, EvolveOptions } from "./client.js";
+export type { CloudClientOptions } from "./client.js";
+export {
+  createContextDBTurnHelper,
+  formatContextSystemMessage,
+  withContextDBMessages,
+  wrapOpenAI,
+} from "./wrappers.js";
+export type {
+  ChatMessageLike,
+  ContextDBTurnHelper,
+  ContextDBTurnOptions,
+  OpenAICompatibleClient,
+  WrapOpenAIOptions,
+} from "./wrappers.js";
 export {
   ApiError,
 } from "./types.js";
@@ -7,12 +20,15 @@ export type {
   ActionDecision,
   ActionOutcome,
   ConsistencyToken,
+  ContextPack,
+  EntityRelation,
   EpistemicSource,
   EvolutionOperation,
   EvolutionOutcome,
   EvolutionResult,
   ExecutionReceipt,
   ExecutionReceiptResponse,
+  ExperienceItem,
   ForgetMode,
   ForgetResponse,
   FormationCandidate,
@@ -23,7 +39,6 @@ export type {
   FormationJobStatus,
   FormationJobSubmission,
   FormationMode,
-  FormationOperationCounts,
   FormationOperationResult,
   FormationResponse,
   FormationStatus,
@@ -36,5 +51,12 @@ export type {
   ReadConsistency,
   RecallResult,
   ReceiptStatus,
+  RelationUpsertResult,
   RememberItem,
+  TimelineEvent,
+  WorkingClearResult,
+  WorkingItem,
+  WorkingListResult,
+  WorkingPushResult,
+  WorkingReplaceResult,
 } from "./types.js";

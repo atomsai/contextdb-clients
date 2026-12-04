@@ -4,8 +4,39 @@ Remote client for the ContextDB Cloud data plane. The hosted API and this
 package are alpha and do not carry a production availability commitment.
 
 ```bash
-pip install contextdb-cloud-client==0.2.0a2
+pip install contextdb-cloud-client==0.3.0a1
 ```
+
+## 1-line drop-in OpenAI wrapper
+
+Wrap your async OpenAI client to inject token-budgeted cross-session context
+(`get_context`) with untrusted-data framing before every turn, optionally save
+durable user statements, and fail closed before consequential actions with
+`require_slot=True`:
+
+```python
+import os
+from openai import AsyncOpenAI
+from contextdb_cloud_client import CloudClient, wrap_openai
+
+cdb = CloudClient("https://api.contextdb.ai", api_key=os.environ["CONTEXTDB_API_KEY"])
+client = wrap_openai(AsyncOpenAI(), cdb, user_id="caller-1", session_id="call-456")
+
+resp = await client.chat.completions.create(
+    model="gpt-5-mini",
+    messages=[{"role": "user", "content": "Book my preferred consultation slot."}],
+)
+
+decision = await client.contextdb.guard_action(
+    "book consultation",
+    entity="caller:1",
+    attribute="preferred_slot",
+)
+```
+
+You can also pass `ttl_seconds` or `expires_at` to `remember()` for managed
+per-memory expiration, and `require_slot=True` to `evaluate_action()` to
+enforce strict `(entity, attribute)` slot scoping.
 
 ## Correct, retract, or deduplicate memory
 
