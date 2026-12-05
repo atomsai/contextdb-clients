@@ -10,12 +10,19 @@ import yaml
 
 CONTRACT = Path(__file__).resolve().parents[2] / "openapi" / "v1alpha.yaml"
 SOURCE_CONTRACT_SHA256 = (
-    "574967e47fc11af06223774a9ecad0ce2409b7c1f5f3f9b004027e4dea5834a5"
+    "84c65a4e813677f868f53cf59807699512887a5fc77ab203b9e3f55fcf32f0b2"
 )
 ALPHA_PATHS = {
     "/.well-known/contextdb-audit-keys.json": {"get"},
+    "/.well-known/oauth-authorization-server": {"get"},
+    "/.well-known/oauth-protected-resource": {"get"},
+    "/.well-known/oauth-protected-resource/mcp": {"get"},
+    "/.well-known/openai-apps-challenge": {"get"},
     "/health": {"get"},
     "/ready": {"get"},
+    "/oauth/register": {"post"},
+    "/oauth/revoke": {"post"},
+    "/oauth/token": {"post"},
     "/v1/remember": {"post"},
     "/v1/remember_many": {"post"},
     "/v1/evolve": {"post"},
@@ -28,6 +35,18 @@ ALPHA_PATHS = {
     "/v1/confirm": {"post"},
     "/v1/forget": {"post"},
     "/v1/receipts": {"post"},
+    "/v1/context": {"post"},
+    "/v1/working/push": {"post"},
+    "/v1/working/replace": {"post"},
+    "/v1/working/list": {"post"},
+    "/v1/working/clear": {"post"},
+    "/v1/relations": {"post"},
+    "/v1/relations/list": {"post"},
+    "/v1/experience/trajectory": {"post"},
+    "/v1/experience/reflection": {"post"},
+    "/v1/experience/recall": {"post"},
+    "/v1/memories/list": {"post"},
+    "/v1/timeline": {"post"},
     "/mcp": {"post"},
 }
 

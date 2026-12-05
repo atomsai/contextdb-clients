@@ -36,7 +36,7 @@ def test_python_starters_parse_and_pin_public_client() -> None:
         source = (STARTERS / name / "agent.py").read_text()
         ast.parse(source)
         requirements = (STARTERS / name / "requirements.txt").read_text()
-        assert "contextdb-cloud-client==0.1.0a3" in requirements
+        assert f"contextdb-cloud-client=={PYTHON_CLIENT_VERSION}" in requirements
         assert "CONTEXTDB_API_KEY" in source
 
 

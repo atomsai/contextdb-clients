@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.44",
-    "@contextdb/cloud": "^0.1.0-alpha.4",
+    "@contextdb/cloud": "^0.3.0-alpha.1",
     "ai": "^7.0.70",
     "zod": "^4.4.3"
   },

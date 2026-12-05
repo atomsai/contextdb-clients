@@ -1,2 +1,2 @@
-contextdb-cloud-client==0.1.0a3
+contextdb-cloud-client==0.3.0a1
 openai-agents==0.22.0
