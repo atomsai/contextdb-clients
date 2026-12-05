@@ -7,26 +7,29 @@ info:
     agent memory: remember with provenance, recall for grounding, and
     recall_for_action before consequential actions.
 
-    Authentication: `Authorization: Bearer cdb_…` — a project-wide server
+    Authentication: `Authorization: Bearer cdb_…` is a project-wide server
     credential. The key determines org and project; requests supply only
     `user_id`, which is a partition key, not end-user authentication.
 
-    This surface is the complete alpha allowlist. `/v1/forget` does not
-    exist by design (docs/02 §5.2): deletion by caller-supplied ID remains
-    an operator action until its scope proof is adopted with tests.
-    `/v1/confirm` and `/mcp` were adopted after the SDK 0.3.0 scoped-ID
-    hardening: both prove partition ownership at the store layer, so a
-    foreign memory ID is indistinguishable from a missing one.
+    This surface is the complete alpha allowlist. Shipped `/v1/forget`
+    supports scoped deletion of one memory, one stable entity-and-attribute
+    slot, or one verified user partition. Partition erasure requires
+    `erase_partition=true`, typed `confirmation` equal to `user_id`, and an
+    `Idempotency-Key`. Scoped ID checks make a foreign memory ID
+    indistinguishable from a missing one.
 
-    `/mcp` is a stateless Model Context Protocol endpoint (JSON-RPC 2.0
-    over streamable HTTP) exposing the same tools with the same scoping.
+    `/mcp` is a Hosted Alpha stateless JSON-RPC 2.0 endpoint over Streamable
+    HTTP. Trusted backends may use a project key. Marketplace clients use
+    OAuth 2.1 authorization code with S256 PKCE, refresh-token rotation, and a
+    server-bound user partition. It exposes tools only, with no sessions, SSE,
+    resumability, or server-initiated messages.
 
-    Not production-ready. No SLA.
+    Hosted Cloud service (no contractual availability SLA today).
   contact:
     name: Atoms AI
     email: gaurav@saaslabs.co
   license:
-    name: Proprietary — hosted alpha
+    name: Proprietary, hosted alpha
     identifier: LicenseRef-Proprietary
 servers:
   - url: https://api.contextdb.ai
@@ -40,6 +43,8 @@ tags:
     description: Check trusted memories and resolve explicit confirmations
   - name: mcp
     description: Model Context Protocol discovery and tool calls
+  - name: oauth
+    description: OAuth discovery, dynamic registration, tokens, and revocation for MCP
 
 security:
   - ProjectKey: []
@@ -48,7 +53,7 @@ paths:
   /health:
     get:
       tags: [meta]
-      summary: Liveness — no auth, no dependencies
+      summary: Liveness with no auth or dependency checks
       operationId: health
       security: []
       responses:
@@ -75,10 +80,159 @@ paths:
                 $ref: "#/components/schemas/AuditPublicKeys"
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [oauth]
+      summary: OAuth authorization-server metadata for MCP clients
+      operationId: mcpOAuthAuthorizationServer
+      security: []
+      responses:
+        "200":
+          description: RFC 8414 authorization-server metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /.well-known/oauth-protected-resource:
+    get:
+      tags: [oauth]
+      summary: OAuth protected-resource metadata for MCP
+      operationId: mcpOAuthProtectedResource
+      security: []
+      responses:
+        "200":
+          description: RFC 9728 protected-resource metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      tags: [oauth]
+      summary: Path-specific OAuth protected-resource metadata for MCP
+      operationId: mcpOAuthProtectedResourcePath
+      security: []
+      responses:
+        "200":
+          description: RFC 9728 protected-resource metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /.well-known/openai-apps-challenge:
+    get:
+      tags: [oauth]
+      summary: Optional OpenAI Apps domain-verification challenge
+      operationId: openAiAppsChallenge
+      security: []
+      responses:
+        "200":
+          description: Configured plain-text domain challenge
+          content:
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: No challenge is configured
+
+  /oauth/register:
+    post:
+      tags: [oauth]
+      summary: Register a public OAuth PKCE client dynamically
+      operationId: registerMcpOAuthClient
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_name, redirect_uris]
+              additionalProperties: true
+              properties:
+                client_name: { type: string, minLength: 1, maxLength: 120 }
+                redirect_uris:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items: { type: string, format: uri }
+                token_endpoint_auth_method:
+                  type: string
+                  enum: [none]
+                  default: none
+      responses:
+        "201":
+          description: Registered public client metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /oauth/token:
+    post:
+      tags: [oauth]
+      summary: Exchange an authorization code or rotate a refresh token
+      operationId: issueMcpOAuthToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id]
+              additionalProperties: false
+              properties:
+                grant_type:
+                  type: string
+                  enum: [authorization_code, refresh_token]
+                client_id: { type: string }
+                code: { type: string }
+                redirect_uri: { type: string, format: uri }
+                code_verifier: { type: string }
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: Short-lived access token and optional rotating refresh token
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /oauth/revoke:
+    post:
+      tags: [oauth]
+      summary: Revoke an MCP OAuth access or refresh token
+      operationId: revokeMcpOAuthToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: { type: string }
+      responses:
+        "200":
+          description: Revocation is idempotently accepted
+
   /ready:
     get:
       tags: [meta]
-      summary: Readiness — metadata store, memory store, PII key
+      summary: Readiness for metadata, memory, connector, and formation stores plus PII key
       operationId: ready
       security: []
       responses:
@@ -339,11 +493,12 @@ paths:
       tags: [decisions]
       summary: Trusted, action-relevant memory only
       description: |
-        The fail-closed pre-action gate. Records and returns a durable
+        An advisory pre-action evaluation. Records and returns a durable
         `decision_id`, explicit `act` / `ask` / `abstain` outcome, trusted
         memories, and pending confirmation IDs. The host uses the decision ID
-        to report its terminal outcome through `/v1/receipts`. Confirmation
-        means an actor attested; it does not prove objective truth.
+        to report its terminal outcome through `/v1/receipts`, and must enforce
+        the result itself. Confirmation is one policy signal, not the only path
+        to `act`, and it does not prove objective truth.
       operationId: recallForAction
       requestBody:
         required: true
@@ -369,12 +524,16 @@ paths:
       tags: [decisions]
       summary: Graduate a pending memory via explicit confirmation
       description: |
-        The writeback that closes the ask -> confirm -> act loop. After the
-        user says yes, the fact becomes confirmed, first-party, and
-        high-confidence, and then passes `recall_for_action`. Partition
-        ownership is proven at the store layer: a memory ID outside the
-        caller's org/project/user scope returns 404, indistinguishable from
-        a missing one.
+        Records the authenticated caller's project-credential context against
+        one scoped pending memory and updates its confirmation state. API and
+        MCP authentication identify the project credential, not the end user
+        named by `user_id`; the customer host authenticates that person and
+        retains any end-user attestation. Call `recall_for_action` again after
+        confirmation because policy still determines `act`, `ask`, or
+        `abstain`. Confirmation does not prove objective truth. Partition
+        ownership is enforced at the store layer: a memory ID outside the
+        caller's org/project/user scope returns 404, indistinguishable from a
+        missing one.
       operationId: confirm
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -483,11 +642,16 @@ paths:
       description: |
         Single JSON-RPC 2.0 objects over POST; responses are JSON. Tools:
         `remember`, `recall`, `recall_for_action`, `pending_confirmations`,
-        `confirm`, and scoped `forget` — the same contract and scoping as the
+        `confirm`, and scoped `forget`, with the same contract and scoping as the
         plain HTTP routes. Whole-partition erasure remains on the idempotent
-        HTTP and console flows. Authentication is the same `cdb_` bearer key.
-        Notifications return 202 with no body.
+        HTTP and console flows. Trusted backends use a `cdb_` bearer key and
+        explicit `user_id`. Marketplace clients use a revocable `cmo_` OAuth
+        token; their tool schemas omit `user_id` because the server derives it
+        from the grant. Notifications return 202 with no body.
       operationId: mcp
+      security:
+        - ProjectKey: []
+        - McpOAuth: []
       requestBody:
         required: true
         content:
@@ -510,7 +674,7 @@ paths:
   /v1/pending_confirmations:
     get:
       tags: [decisions]
-      summary: Facts waiting on a yes (query string)
+      summary: Active facts waiting on a yes (query string)
       operationId: pendingConfirmationsGet
       parameters:
         - name: user_id
@@ -518,6 +682,22 @@ paths:
           required: true
           schema:
             $ref: "#/components/schemas/UserId"
+        - name: entity
+          in: query
+          required: false
+          description: Optional slot entity filter (must be paired with `attribute`).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: attribute
+          in: query
+          required: false
+          description: Optional slot attribute filter (must be paired with `entity`).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
       responses:
         "200":
           description: Memories pending confirmation
@@ -553,12 +733,337 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/StoreUnavailable" }
 
+  /v1/context:
+    post:
+      tags: [memory]
+      summary: Assemble a turn-start context continuity bundle
+      description: |
+        Combine active session working memory, durable factual memories
+        (ranked by `query` when supplied, or recent active facts when omitted),
+        pending confirmations, and optional experiential trajectories into one
+        token-budgeted, injection-demoted prompt block.
+      operationId: getContext
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContextRequest"
+      responses:
+        "200":
+          description: Token-budgeted context continuity bundle
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContextResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/working/push:
+    post:
+      tags: [memory]
+      summary: Push a token-budgeted working-memory note into a session
+      operationId: workingPush
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkingPushRequest"
+      responses:
+        "200":
+          description: Stored working note and any FIFO evictions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingPushResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/working/replace:
+    post:
+      tags: [memory]
+      summary: Create or perform an audited in-place edit on a named pinned working block
+      operationId: workingReplace
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkingReplaceRequest"
+      responses:
+        "200":
+          description: Pinned working block created or replaced
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingReplaceResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/working/list:
+    post:
+      tags: [memory]
+      summary: List active session working-memory notes and rendered window
+      operationId: workingList
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkingListRequest"
+      responses:
+        "200":
+          description: Active session notes and rendered window
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingListResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/working/clear:
+    post:
+      tags: [memory]
+      summary: Clear one session's working memory
+      operationId: workingClear
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkingClearRequest"
+      responses:
+        "200":
+          description: Session cleared
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkingClearResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/relations:
+    post:
+      tags: [memory]
+      summary: Store a sourced 1-hop entity relation and optionally supersede prior edges
+      operationId: upsertRelation
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RelationUpsertRequest"
+      responses:
+        "200":
+          description: Entity relation recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelationUpsertResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/relations/list:
+    post:
+      tags: [memory]
+      summary: List active 1-hop entity relations for a user partition
+      operationId: listRelations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RelationsListRequest"
+      responses:
+        "200":
+          description: Active entity relations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelationsListResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/experience/trajectory:
+    post:
+      tags: [memory]
+      summary: Record an agent action and outcome trajectory
+      operationId: recordTrajectory
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TrajectoryRequest"
+      responses:
+        "200":
+          description: Recorded trajectory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExperienceWriteResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/experience/reflection:
+    post:
+      tags: [memory]
+      summary: Attach a reflection to an existing scoped trajectory
+      operationId: recordReflection
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReflectionRequest"
+      responses:
+        "200":
+          description: Recorded reflection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExperienceWriteResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/experience/recall:
+    post:
+      tags: [memory]
+      summary: Recall similar or recent trajectories and reflections
+      operationId: recallExperience
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExperienceRecallRequest"
+      responses:
+        "200":
+          description: Matching experiential items
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExperienceRecallResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/memories/list:
+    post:
+      tags: [memory]
+      summary: List active factual memories for a user partition
+      operationId: listMemories
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemoriesListRequest"
+      responses:
+        "200":
+          description: Active factual memories
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PendingConfirmationsResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/timeline:
+    post:
+      tags: [memory]
+      summary: Return a chronological timeline across customer memory types
+      operationId: timeline
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TimelineRequest"
+      responses:
+        "200":
+          description: Chronological customer timeline
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimelineResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
 components:
   securitySchemes:
     ProjectKey:
       type: http
       scheme: bearer
       description: Project-wide server credential (`cdb_…`). Never in browsers.
+    McpOAuth:
+      type: oauth2
+      description: User-bound marketplace connector grant (`cmo_…`).
+      flows:
+        authorizationCode:
+          authorizationUrl: https://app.contextdb.ai/oauth/authorize
+          tokenUrl: https://api.contextdb.ai/oauth/token
+          refreshUrl: https://api.contextdb.ai/oauth/token
+          scopes:
+            memory:read: Recall memory and evaluate evidence before actions
+            memory:write: Remember, confirm, and forget memory
+            offline_access: Rotate a refresh token for continued access
 
   parameters:
     IdempotencyKey:
@@ -697,8 +1202,22 @@ components:
         message:
           type: string
           description: Human-readable message; never a stack trace
+        retryable:
+          type: boolean
+          description: Whether the caller may safely retry the request after backoff
         request_id:
           type: [string, "null"]
+        limit:
+          type: integer
+          description: Optional monthly operation quota cap when code is monthly_operation_limit
+        reset_at:
+          type: string
+          format: date-time
+          description: Optional ISO-8601 UTC reset timestamp for quota errors
+        upgrade_url:
+          type: string
+          format: uri
+          description: Optional billing upgrade URL for quota errors
       additionalProperties: false
 
     HealthResponse:
@@ -788,6 +1307,7 @@ components:
         attribute_key: { type: [string, "null"] }
         valid_until: { type: [string, "null"], format: date-time }
         superseded_by: { type: [string, "null"] }
+        expires_at: { type: [string, "null"], format: date-time }
       additionalProperties: false
 
     RememberRequest:
@@ -803,6 +1323,9 @@ components:
         action_relevant: { type: boolean }
         entity: { type: string, maxLength: 200 }
         attribute: { type: string, maxLength: 200 }
+        event_time: { type: string, format: date-time }
+        ttl_seconds: { type: integer, minimum: 60, maximum: 315360000 }
+        expires_at: { type: string, format: date-time }
       additionalProperties: false
       description: entity and attribute must be set together (400 otherwise).
 
@@ -817,6 +1340,7 @@ components:
         action_relevant: { type: boolean }
         entity: { type: string, maxLength: 200 }
         attribute: { type: string, maxLength: 200 }
+        event_time: { type: string, format: date-time }
       additionalProperties: false
 
     RememberManyRequest:
@@ -842,6 +1366,7 @@ components:
           $ref: "#/components/schemas/MemoryVersion"
         primary_wal_lsn:
           $ref: "#/components/schemas/PrimaryWalLsn"
+        expires_at: { type: [string, "null"], format: date-time }
       additionalProperties: false
 
     RememberManyResponse:
@@ -880,6 +1405,8 @@ components:
             pattern: "^[A-Za-z0-9._:\\-]{1,128}$"
           additionalProperties: true
         noop_reason: { type: string, minLength: 1, maxLength: 256 }
+        ttl_seconds: { type: integer, minimum: 60, maximum: 315360000 }
+        expires_at: { type: string, format: date-time }
       additionalProperties: false
       description: |
         ADD requires content+source and rejects target_memory_id. UPDATE
@@ -925,6 +1452,7 @@ components:
         primary_wal_lsn:
           $ref: "#/components/schemas/PrimaryWalLsn"
         request_id: { type: string }
+        expires_at: { type: [string, "null"], format: date-time }
       additionalProperties: false
 
     FormationTurn:
@@ -1392,6 +1920,8 @@ components:
           $ref: "#/components/schemas/UserId"
         query: { type: string, minLength: 1, maxLength: 2000 }
         top_k: { type: integer, minimum: 1, maximum: 50, default: 5 }
+        as_of: { type: string, format: date-time }
+        max_context_tokens: { type: integer, minimum: 64, maximum: 8000, default: 512 }
         entity: { type: string, maxLength: 200 }
         min_confidence: { type: number, minimum: 0, maximum: 1 }
         min_memory_version:
@@ -1431,7 +1961,19 @@ components:
           $ref: "#/components/schemas/UserId"
         query: { type: string, minLength: 1, maxLength: 2000 }
         top_k: { type: integer, minimum: 1, maximum: 50, default: 5 }
+        entity: { type: string, maxLength: 200 }
+        attribute: { type: string, maxLength: 200 }
+        require_slot:
+          type: boolean
+          default: false
+          description: Fail closed with 400 slot_required if entity and attribute are omitted
       additionalProperties: false
+      description: >-
+        Pass the entity and attribute the action needs, for example user and
+        email, so only current memory in that slot can yield act or ask.
+        Without them, any trusted memory the query retrieves yields act,
+        whether or not it answers the request. entity and attribute must be
+        set together (400 otherwise).
 
     RecallForActionResponse:
       type: object
@@ -1452,6 +1994,15 @@ components:
           type: array
           items: { type: string }
           description: Memories that caused an ask outcome
+        slot_scoped:
+          type: boolean
+          description: True when entity and attribute scoped the evaluation to one slot
+        slot_unscoped:
+          type: boolean
+          description: Present and true when entity and attribute were omitted
+        warning:
+          type: string
+          description: Actionable warning returned when slot_unscoped is true
       additionalProperties: false
 
     ConfirmRequest:
@@ -1624,6 +2175,16 @@ components:
       properties:
         user_id:
           $ref: "#/components/schemas/UserId"
+        entity:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 200
+          description: Optional slot entity filter (must be paired with `attribute`).
+        attribute:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 200
+          description: Optional slot attribute filter (must be paired with `entity`).
       additionalProperties: false
 
     PendingConfirmationsResponse:
@@ -1633,4 +2194,399 @@ components:
         memories:
           type: array
           items: { $ref: "#/components/schemas/Memory" }
+      additionalProperties: false
+
+    SessionId:
+      type: string
+      pattern: "^[A-Za-z0-9._:@+\\-]{1,128}$"
+
+    WorkingItem:
+      type: object
+      required:
+        [id, user_id, session_id, content, block_key, pinned, source, metadata, injection_suspect, created_at]
+      properties:
+        id: { type: string }
+        user_id: { type: [string, "null"] }
+        session_id: { type: string }
+        content: { type: string }
+        block_key: { type: [string, "null"] }
+        pinned: { type: boolean }
+        source: { $ref: "#/components/schemas/EpistemicSource" }
+        metadata: { type: object, additionalProperties: true }
+        injection_suspect: { type: boolean }
+        created_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    ExperienceItem:
+      type: object
+      required:
+        [id, user_id, kind, content, action, outcome, success, reflection_on, session_id, context, injection_suspect, event_time, created_at]
+      properties:
+        id: { type: string }
+        user_id: { type: [string, "null"] }
+        kind: { type: string, enum: [trajectory, reflection] }
+        content: { type: string }
+        action: { type: [string, "null"] }
+        outcome: { type: [string, "null"] }
+        success: { type: [boolean, "null"] }
+        reflection_on: { type: [string, "null"] }
+        session_id: { type: [string, "null"] }
+        context: { type: object, additionalProperties: true }
+        injection_suspect: { type: boolean }
+        event_time: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    ContextRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        query: { type: [string, "null"], maxLength: 2000 }
+        session_id: { oneOf: [{ $ref: "#/components/schemas/SessionId" }, { type: "null" }] }
+        top_k: { type: integer, minimum: 1, default: 10 }
+        max_context_tokens: { type: integer, minimum: 64, maximum: 16000, default: 1024 }
+        include_working: { type: boolean, default: true }
+        include_pending: { type: boolean, default: true }
+        include_experiential: { type: boolean, default: false }
+        include_timestamps: { type: boolean, default: true }
+        chronological: { type: boolean, default: true }
+        as_of: { type: [string, "null"], format: date-time }
+        entity: { type: [string, "null"], maxLength: 200 }
+        min_confidence: { type: [number, "null"], minimum: 0, maximum: 1 }
+        min_memory_version: { type: [integer, "null"], minimum: 0 }
+        min_primary_wal_lsn: { type: [string, "null"], pattern: "^[0-9A-Fa-f]+/[0-9A-Fa-f]+$" }
+        read_consistency: { type: string, enum: [default, primary, replica_fallback], default: default }
+      additionalProperties: false
+
+    ContextResponse:
+      type: object
+      required:
+        [
+          context,
+          memories,
+          working_memories,
+          pending_confirmations,
+          relations,
+          experiential_memories,
+          counts,
+          truncated,
+          omitted_counts,
+          memory_pressure,
+          eviction_candidates,
+        ]
+      properties:
+        context: { type: string }
+        memories: { type: array, items: { $ref: "#/components/schemas/Memory" } }
+        working_memories: { type: array, items: { $ref: "#/components/schemas/WorkingItem" } }
+        pending_confirmations: { type: array, items: { $ref: "#/components/schemas/Memory" } }
+        relations: { type: array, items: { $ref: "#/components/schemas/EntityRelation" } }
+        experiential_memories: { type: array, items: { $ref: "#/components/schemas/ExperienceItem" } }
+        counts:
+          type: object
+          required: [factual, working, pending_confirmations, relations, experiential]
+          properties:
+            factual: { type: integer, minimum: 0 }
+            working: { type: integer, minimum: 0 }
+            pending_confirmations: { type: integer, minimum: 0 }
+            relations: { type: integer, minimum: 0 }
+            experiential: { type: integer, minimum: 0 }
+          additionalProperties: false
+        truncated: { type: boolean }
+        omitted_counts: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+        memory_pressure: { type: boolean }
+        eviction_candidates: { type: array, items: { type: string } }
+      additionalProperties: false
+
+    WorkingPushRequest:
+      type: object
+      required: [user_id, session_id, content]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        session_id: { $ref: "#/components/schemas/SessionId" }
+        content: { type: string, minLength: 1, maxLength: 4000 }
+        max_tokens: { type: integer, minimum: 128, maximum: 16000, default: 4000 }
+        pressure_threshold: { type: number, minimum: 0.05, maximum: 1.0, default: 0.8 }
+        metadata: { type: [object, "null"], additionalProperties: true }
+      additionalProperties: false
+
+    WorkingPushResponse:
+      type: object
+      required:
+        [
+          item,
+          evicted_ids,
+          token_count,
+          budget_utilization,
+          memory_pressure,
+          eviction_candidates,
+          memory_version,
+          primary_wal_lsn,
+        ]
+      properties:
+        item: { $ref: "#/components/schemas/WorkingItem" }
+        evicted_ids: { type: array, items: { type: string } }
+        token_count: { type: integer, minimum: 0 }
+        budget_utilization: { type: number, minimum: 0 }
+        memory_pressure: { type: boolean }
+        eviction_candidates: { type: array, items: { type: string } }
+        memory_version: { type: integer }
+        primary_wal_lsn: { type: [string, "null"] }
+      additionalProperties: false
+
+    WorkingReplaceRequest:
+      type: object
+      required: [user_id, session_id, block_key, new_text]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        session_id: { $ref: "#/components/schemas/SessionId" }
+        block_key: { type: string, minLength: 1, maxLength: 64 }
+        new_text: { type: string, minLength: 1, maxLength: 4000 }
+        old_text: { type: [string, "null"], minLength: 1, maxLength: 4000 }
+        source: { $ref: "#/components/schemas/EpistemicSource", default: user_stated }
+        create_if_missing: { type: boolean, default: true }
+        max_tokens: { type: integer, minimum: 128, maximum: 16000, default: 4000 }
+        pressure_threshold: { type: number, minimum: 0.05, maximum: 1.0, default: 0.8 }
+        metadata: { type: [object, "null"], additionalProperties: true }
+      additionalProperties: false
+
+    WorkingReplaceResponse:
+      type: object
+      required:
+        [
+          item,
+          replaced_id,
+          token_count,
+          budget_utilization,
+          memory_pressure,
+          eviction_candidates,
+          memory_version,
+          primary_wal_lsn,
+        ]
+      properties:
+        item: { $ref: "#/components/schemas/WorkingItem" }
+        replaced_id: { type: [string, "null"] }
+        token_count: { type: integer, minimum: 0 }
+        budget_utilization: { type: number, minimum: 0 }
+        memory_pressure: { type: boolean }
+        eviction_candidates: { type: array, items: { type: string } }
+        memory_version: { type: integer }
+        primary_wal_lsn: { type: [string, "null"] }
+      additionalProperties: false
+
+    WorkingListRequest:
+      type: object
+      required: [user_id, session_id]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        session_id: { $ref: "#/components/schemas/SessionId" }
+        max_context_tokens: { type: integer, minimum: 64, maximum: 16000, default: 4000 }
+        max_tokens: { type: integer, minimum: 128, maximum: 16000, default: 4000 }
+        pressure_threshold: { type: number, minimum: 0.05, maximum: 1.0, default: 0.8 }
+      additionalProperties: false
+
+    WorkingListResponse:
+      type: object
+      required:
+        [
+          session_id,
+          context,
+          items,
+          token_count,
+          budget_utilization,
+          memory_pressure,
+          eviction_candidates,
+        ]
+      properties:
+        session_id: { type: string }
+        context: { type: string }
+        items: { type: array, items: { $ref: "#/components/schemas/WorkingItem" } }
+        token_count: { type: integer, minimum: 0 }
+        budget_utilization: { type: number, minimum: 0 }
+        memory_pressure: { type: boolean }
+        eviction_candidates: { type: array, items: { type: string } }
+      additionalProperties: false
+
+    WorkingClearRequest:
+      type: object
+      required: [user_id, session_id]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        session_id: { $ref: "#/components/schemas/SessionId" }
+        include_pinned: { type: boolean, default: true }
+      additionalProperties: false
+
+    EntityRelation:
+      type: object
+      required:
+        [
+          id,
+          user_id,
+          subject_entity,
+          relation,
+          object_entity,
+          content,
+          source,
+          confidence,
+          valid_from,
+          valid_to,
+          superseded_by,
+          created_at,
+        ]
+      properties:
+        id: { type: string }
+        user_id: { type: [string, "null"] }
+        subject_entity: { type: string }
+        relation: { type: string }
+        object_entity: { type: string }
+        content: { type: string }
+        source: { $ref: "#/components/schemas/EpistemicSource" }
+        confidence: { type: number }
+        valid_from: { type: [string, "null"], format: date-time }
+        valid_to: { type: [string, "null"], format: date-time }
+        superseded_by: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    RelationUpsertRequest:
+      type: object
+      required: [user_id, subject_entity, relation, object_entity]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        subject_entity: { type: string, minLength: 1, maxLength: 200 }
+        relation: { type: string, minLength: 1, maxLength: 100 }
+        object_entity: { type: string, minLength: 1, maxLength: 200 }
+        source: { $ref: "#/components/schemas/EpistemicSource", default: user_stated }
+        confidence: { type: [number, "null"], minimum: 0, maximum: 1 }
+        supersede_relations: { type: array, items: { type: string }, maxItems: 16 }
+        metadata: { type: [object, "null"], additionalProperties: true }
+      additionalProperties: false
+
+    RelationUpsertResponse:
+      type: object
+      required: [relation, superseded_ids, memory_version, primary_wal_lsn]
+      properties:
+        relation: { $ref: "#/components/schemas/EntityRelation" }
+        superseded_ids: { type: array, items: { type: string } }
+        memory_version: { type: integer }
+        primary_wal_lsn: { type: [string, "null"] }
+      additionalProperties: false
+
+    RelationsListRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        entity: { type: [string, "null"], minLength: 1, maxLength: 200 }
+        relation: { type: [string, "null"], minLength: 1, maxLength: 100 }
+        as_of: { type: [string, "null"], format: date-time }
+        limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      additionalProperties: false
+
+    RelationsListResponse:
+      type: object
+      required: [relations]
+      properties:
+        relations: { type: array, items: { $ref: "#/components/schemas/EntityRelation" } }
+      additionalProperties: false
+
+    WorkingClearResponse:
+      type: object
+      required: [session_id, deleted, memory_version, primary_wal_lsn]
+      properties:
+        session_id: { type: string }
+        deleted: { type: integer, minimum: 0 }
+        memory_version: { type: integer }
+        primary_wal_lsn: { type: [string, "null"] }
+      additionalProperties: false
+
+    TrajectoryRequest:
+      type: object
+      required: [user_id, action, outcome]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        action: { type: string, minLength: 1, maxLength: 1000 }
+        outcome: { type: string, minLength: 1, maxLength: 2000 }
+        success: { type: [boolean, "null"] }
+        session_id: { oneOf: [{ $ref: "#/components/schemas/SessionId" }, { type: "null" }] }
+        context: { type: [object, "null"], additionalProperties: true }
+      additionalProperties: false
+
+    ReflectionRequest:
+      type: object
+      required: [user_id, trajectory_id, insight]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        trajectory_id: { type: string, minLength: 1, maxLength: 128 }
+        insight: { type: string, minLength: 1, maxLength: 4000 }
+        metadata: { type: [object, "null"], additionalProperties: true }
+      additionalProperties: false
+
+    ExperienceWriteResponse:
+      type: object
+      required: [experience, memory_version, primary_wal_lsn]
+      properties:
+        experience: { $ref: "#/components/schemas/ExperienceItem" }
+        memory_version: { type: integer }
+        primary_wal_lsn: { type: [string, "null"] }
+      additionalProperties: false
+
+    ExperienceRecallRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        query: { type: [string, "null"], maxLength: 2000 }
+        top_k: { type: integer, minimum: 1, default: 5 }
+        kind: { type: [string, "null"], enum: [trajectory, reflection, null] }
+      additionalProperties: false
+
+    ExperienceRecallResponse:
+      type: object
+      required: [experiences]
+      properties:
+        experiences: { type: array, items: { $ref: "#/components/schemas/ExperienceItem" } }
+      additionalProperties: false
+
+    MemoriesListRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        entity: { type: [string, "null"], minLength: 1, maxLength: 200 }
+        attribute: { type: [string, "null"], minLength: 1, maxLength: 200 }
+        as_of: { type: [string, "null"], format: date-time }
+        limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      additionalProperties: false
+
+    TimelineRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        entity: { type: [string, "null"], minLength: 1, maxLength: 200 }
+        start: { type: [string, "null"], format: date-time }
+        end: { type: [string, "null"], format: date-time }
+        memory_types:
+          type: [array, "null"]
+          items: { type: string, enum: [factual, experiential, working] }
+        limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      additionalProperties: false
+
+    TimelineEvent:
+      allOf:
+        - $ref: "#/components/schemas/Memory"
+        - type: object
+          required: [memory_type, session_id, event_time, created_at]
+          properties:
+            memory_type: { type: string, enum: [factual, experiential, working] }
+            session_id: { type: [string, "null"] }
+            event_time: { type: [string, "null"], format: date-time }
+            created_at: { type: string, format: date-time }
+
+    TimelineResponse:
+      type: object
+      required: [events]
+      properties:
+        events: { type: array, items: { $ref: "#/components/schemas/TimelineEvent" } }
       additionalProperties: false

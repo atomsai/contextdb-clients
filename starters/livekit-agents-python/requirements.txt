@@ -1,4 +1,4 @@
-contextdb-cloud-client==0.1.0a3
+contextdb-cloud-client==0.3.0a1
 livekit-agents==1.7.0
 livekit-plugins-openai==1.7.0
 livekit-plugins-pyai==0.1.0
