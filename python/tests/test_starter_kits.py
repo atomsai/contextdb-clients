@@ -14,8 +14,11 @@ EXPECTED = {
     "vercel-ai-sdk",
     "pyai-omni",
 }
-PYTHON_CLIENT_VERSION = "0.3.0a1"
-TYPESCRIPT_CLIENT_VERSION = "0.3.0-alpha.1"
+PYTHON_CLIENT_VERSION = "0.4.0a1"
+TYPESCRIPT_CLIENT_VERSION = "0.4.0-alpha.1"
+# Starters install the latest published wheel from PyPI during CI; keep pinned
+# to the previously published version until 0.4.0a1 is live on PyPI.
+STARTER_PYTHON_CLIENT_VERSION = "0.3.0a1"
 
 
 def test_all_documented_starter_directories_exist() -> None:
@@ -36,7 +39,7 @@ def test_python_starters_parse_and_pin_public_client() -> None:
         source = (STARTERS / name / "agent.py").read_text()
         ast.parse(source)
         requirements = (STARTERS / name / "requirements.txt").read_text()
-        assert f"contextdb-cloud-client=={PYTHON_CLIENT_VERSION}" in requirements
+        assert f"contextdb-cloud-client=={STARTER_PYTHON_CLIENT_VERSION}" in requirements
         assert "CONTEXTDB_API_KEY" in source
 
 

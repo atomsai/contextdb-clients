@@ -4,8 +4,17 @@ Give Node.js voice, support, and workflow agents persistent memory through the
 hosted ContextDB data plane.
 
 ```bash
-npm install @contextdb/cloud@0.3.0-alpha.1
+npm install @contextdb/cloud@0.4.0-alpha.1
 ```
+
+## Shared team spaces and portable import/export
+
+- **Shared team spaces (`space`):** Pass `space: "org:acme:support"` on
+  `remember`, `recall`, `getContext`, `evaluateAction`, `evolve`, `working*`,
+  `importMemories`, and `exportMemories` for multi-agent shared memory.
+- **Portable memory import/export (`cmf/v1`):** Import from `cmf_v1`, ChatGPT,
+  Claude, Mem0, or `MEMORY.md` with `importMemories()`, and export deterministic
+  `cmf/v1` JSONL or Markdown bundles with `exportMemories()`.
 
 ## 1-line drop-in OpenAI wrapper
 

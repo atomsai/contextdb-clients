@@ -4,8 +4,21 @@ Remote client for the ContextDB Cloud data plane. The hosted API and this
 package are alpha and do not carry a production availability commitment.
 
 ```bash
-pip install contextdb-cloud-client==0.3.0a1
+pip install contextdb-cloud-client==0.4.0a1
 ```
+
+## Shared team spaces, portable import/export, and zero-dep adapters
+
+- **Shared team spaces (`space`):** Pass `space="org:acme:support"` on
+  `remember`, `recall`, `get_context`, `evaluate_action`, `evolve`,
+  `working_*`, `import_memories`, and `export_memories` so multiple agents or
+  teammates share scoped memory alongside private per-user recall.
+- **Portable memory import/export (`cmf/v1`):** Migrate memories in or out with
+  `import_memories(..., format="auto"|"cmf_v1"|"chatgpt"|"claude"|"mem0"|"markdown")`
+  and `export_memories(..., format="cmf_v1"|"markdown")`.
+- **Zero-dependency Python adapters:** Drop in `ContextDBLangGraphStore`,
+  `ContextDBCrewAIMemory`, `ContextDBOpenAIAgentsHooks`, and `VoiceTurnMemory`
+  without pulling third-party framework packages into your runtime.
 
 ## 1-line drop-in OpenAI wrapper
 
