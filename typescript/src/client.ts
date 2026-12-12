@@ -26,7 +26,11 @@ import {
   FormationResponse,
   FormationTurn,
   Health,
+  MemoriesExportResponse,
+  MemoriesImportResponse,
   Memory,
+  PortableExportFormat,
+  PortableImportFormat,
   Ready,
   ReadConsistency,
   RecallResult,
@@ -66,6 +70,7 @@ export interface EvolveOptions {
 }
 
 const userIdPattern = /^[A-Za-z0-9._:@+\-]{1,128}$/;
+const spaceSlugPattern = /^[a-z0-9][a-z0-9_-]{1,62}$/;
 const idempotencyKeyPattern = /^[A-Za-z0-9._:\-]{8,128}$/;
 const formationJobIdPattern = /^frm_[a-f0-9]{32}$/;
 const metadataKeyPattern = /^[A-Za-z0-9._:\-]{1,128}$/;
@@ -77,6 +82,15 @@ const epistemicSources = new Set([
 ]);
 const formationModes = new Set(["propose", "commit"]);
 const formationSpeakers = new Set(["user", "agent", "third_party"]);
+const portableImportFormats = new Set([
+  "auto",
+  "cmf_v1",
+  "chatgpt",
+  "claude",
+  "mem0",
+  "markdown",
+]);
+const portableExportFormats = new Set(["cmf_v1", "markdown"]);
 
 function validateString(
   value: unknown,
@@ -356,6 +370,7 @@ export class CloudClient {
       attribute?: string;
       ttlSeconds?: number;
       expiresAt?: string;
+      space?: string;
       requestId?: string;
       idempotencyKey?: string;
     },
@@ -372,6 +387,10 @@ export class CloudClient {
     if (options.attribute !== undefined) body.attribute = options.attribute;
     if (options.ttlSeconds !== undefined) body.ttl_seconds = options.ttlSeconds;
     if (options.expiresAt !== undefined) body.expires_at = options.expiresAt;
+    if (options.space !== undefined) {
+      validateString(options.space, "space", { pattern: spaceSlugPattern });
+      body.space = options.space;
+    }
     const data = await this.call<
       { memory: Memory; expires_at?: string | null } & ConsistencyToken
     >(
@@ -592,6 +611,7 @@ export class CloudClient {
       minMemoryVersion?: number;
       minPrimaryWalLsn?: string;
       readConsistency?: ReadConsistency;
+      space?: string;
       requestId?: string;
     } = {},
   ): Promise<RecallResult> {
@@ -612,6 +632,10 @@ export class CloudClient {
       options.readConsistency !== "default"
     )
       body.read_consistency = options.readConsistency;
+    if (options.space !== undefined) {
+      validateString(options.space, "space", { pattern: spaceSlugPattern });
+      body.space = options.space;
+    }
     return this.call<RecallResult>(
       "POST",
       "/v1/recall",
@@ -629,6 +653,7 @@ export class CloudClient {
       entity?: string;
       attribute?: string;
       requireSlot?: boolean;
+      space?: string;
       requestId?: string;
     } = {},
   ): Promise<Memory[]> {
@@ -644,6 +669,7 @@ export class CloudClient {
       entity?: string;
       attribute?: string;
       requireSlot?: boolean;
+      space?: string;
       requestId?: string;
     } = {},
   ): Promise<ActionDecision> {
@@ -655,6 +681,10 @@ export class CloudClient {
     if (options.entity !== undefined) body.entity = options.entity;
     if (options.attribute !== undefined) body.attribute = options.attribute;
     if (options.requireSlot) body.require_slot = true;
+    if (options.space !== undefined) {
+      validateString(options.space, "space", { pattern: spaceSlugPattern });
+      body.space = options.space;
+    }
     return this.call<ActionDecision>(
       "POST",
       "/v1/recall_for_action",
@@ -805,6 +835,7 @@ export class CloudClient {
       minMemoryVersion?: number;
       minPrimaryWalLsn?: string;
       readConsistency?: ReadConsistency;
+      space?: string;
       requestId?: string;
     },
   ): Promise<ContextPack> {
@@ -841,6 +872,10 @@ export class CloudClient {
       options.readConsistency !== "default"
     ) {
       body.read_consistency = options.readConsistency;
+    }
+    if (options?.space !== undefined) {
+      validateString(options.space, "space", { pattern: spaceSlugPattern });
+      body.space = options.space;
     }
     return this.call<ContextPack>(
       "POST",
@@ -1175,5 +1210,70 @@ export class CloudClient {
       options?.requestId,
     );
     return data.events;
+  }
+
+  async importMemories(
+    userId: string,
+    payload: string | Record<string, unknown> | unknown[],
+    options?: {
+      format?: PortableImportFormat;
+      defaultSource?: EpistemicSource;
+      ttlSeconds?: number;
+      dryRun?: boolean;
+      requestId?: string;
+      idempotencyKey?: string;
+    },
+  ): Promise<MemoriesImportResponse> {
+    validateString(userId, "userId", { pattern: userIdPattern });
+    const format = options?.format ?? "auto";
+    validateChoice(format, "format", portableImportFormats);
+    const defaultSource = options?.defaultSource ?? "user_stated";
+    validateChoice(defaultSource, "defaultSource", epistemicSources);
+    if (options?.ttlSeconds !== undefined) {
+      validateInteger(options.ttlSeconds, "ttlSeconds", 60, 315_360_000);
+    }
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      format,
+      payload,
+      default_source: defaultSource,
+      dry_run: options?.dryRun ?? false,
+    };
+    if (options?.ttlSeconds !== undefined) body.ttl_seconds = options.ttlSeconds;
+    return this.call<MemoriesImportResponse>(
+      "POST",
+      "/v1/memories/import",
+      body,
+      undefined,
+      options?.requestId,
+      options?.idempotencyKey,
+    );
+  }
+
+  async exportMemories(
+    userId: string,
+    options?: {
+      format?: PortableExportFormat;
+      includeWorking?: boolean;
+      includeArchived?: boolean;
+      requestId?: string;
+    },
+  ): Promise<MemoriesExportResponse> {
+    validateString(userId, "userId", { pattern: userIdPattern });
+    const format = options?.format ?? "cmf_v1";
+    validateChoice(format, "format", portableExportFormats);
+    const body: Record<string, unknown> = {
+      user_id: userId,
+      format,
+      include_working: options?.includeWorking ?? true,
+      include_archived: options?.includeArchived ?? false,
+    };
+    return this.call<MemoriesExportResponse>(
+      "POST",
+      "/v1/memories/export",
+      body,
+      undefined,
+      options?.requestId,
+    );
   }
 }

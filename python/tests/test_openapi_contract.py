@@ -9,8 +9,9 @@ from typing import Any
 import yaml
 
 CONTRACT = Path(__file__).resolve().parents[2] / "openapi" / "v1alpha.yaml"
+CONTRACT_JSON = Path(__file__).resolve().parents[2] / "openapi" / "v1alpha.json"
 SOURCE_CONTRACT_SHA256 = (
-    "84c65a4e813677f868f53cf59807699512887a5fc77ab203b9e3f55fcf32f0b2"
+    "7cbb79150cf25619d74b8f92d21ba2738c919ccad1ac6438f8b755ffa0b61f9a"
 )
 ALPHA_PATHS = {
     "/.well-known/contextdb-audit-keys.json": {"get"},
@@ -45,6 +46,8 @@ ALPHA_PATHS = {
     "/v1/experience/trajectory": {"post"},
     "/v1/experience/reflection": {"post"},
     "/v1/experience/recall": {"post"},
+    "/v1/memories/import": {"post"},
+    "/v1/memories/export": {"post"},
     "/v1/memories/list": {"post"},
     "/v1/timeline": {"post"},
     "/mcp": {"post"},
@@ -161,3 +164,25 @@ def test_formation_contract_exposes_operations_keys_results_and_counts() -> None
         "previous_memory_ids",
         "deleted_memory_ids",
     } <= set(operation_result["required"])
+
+
+def test_contract_exposes_spaces_portability_and_json_mirror() -> None:
+    import json
+
+    spec = _load()
+    assert json.loads(CONTRACT_JSON.read_text(encoding="utf-8")) == spec
+
+    schemas = spec["components"]["schemas"]
+    for schema_name in (
+        "RememberRequest",
+        "RecallRequest",
+        "RecallForActionRequest",
+        "ContextRequest",
+    ):
+        assert "space" in schemas[schema_name]["properties"]
+
+    import_op = spec["paths"]["/v1/memories/import"]["post"]
+    assert "x-payment-info" in import_op
+    assert import_op["operationId"] == "importMemories"
+    export_op = spec["paths"]["/v1/memories/export"]["post"]
+    assert export_op["operationId"] == "exportMemories"

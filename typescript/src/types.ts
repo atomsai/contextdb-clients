@@ -4,6 +4,20 @@
  */
 
 export type EpistemicSource = "user_stated" | "agent_inferred" | "third_party";
+export type PortableImportFormat =
+  | "auto"
+  | "cmf_v1"
+  | "chatgpt"
+  | "claude"
+  | "mem0"
+  | "markdown";
+export type PortableDetectedFormat =
+  | "cmf_v1"
+  | "chatgpt"
+  | "claude"
+  | "mem0"
+  | "markdown";
+export type PortableExportFormat = "cmf_v1" | "markdown";
 export type EvolutionOperation = "add" | "update" | "delete" | "noop";
 export type EvolutionOutcome =
   | "added"
@@ -157,6 +171,65 @@ export interface TimelineEvent extends Memory {
   session_id: string | null;
   event_time: string | null;
   created_at: string;
+}
+
+export interface MemoriesImportPreviewItem {
+  content: string;
+  epistemic_source: EpistemicSource;
+  confidence: number;
+  entity: string | null;
+  attribute: string | null;
+  action_relevant: boolean | null;
+  confirmed: boolean;
+  expires_at: string | null;
+}
+
+export interface MemoriesImportResponse {
+  format_detected: PortableDetectedFormat;
+  imported: number;
+  skipped: number;
+  dry_run: boolean;
+  memory_ids: string[];
+  items_preview: MemoriesImportPreviewItem[];
+  memory_version?: number;
+  primary_wal_lsn?: string | null;
+}
+
+export interface CmfV1Record {
+  schema: "cmf/v1";
+  kind: "factual" | "working" | "relation";
+  id: string;
+  content: string;
+  epistemic_source: string;
+  confidence: number;
+  entity: string | null;
+  attribute: string | null;
+  action_relevant: boolean;
+  confirmed: boolean;
+  created_at: string;
+  expires_at: string | null;
+  session_id?: string;
+  block_key?: string | null;
+  pinned?: boolean;
+  subject_entity?: string;
+  relation?: string;
+  object_entity?: string;
+}
+
+export interface MemoriesExportResponse {
+  schema: "cmf/v1";
+  format: PortableExportFormat;
+  user_id: string;
+  exported_at: string;
+  count: number;
+  counts: {
+    factual: number;
+    working: number;
+    relations: number;
+  };
+  jsonl?: string;
+  records?: CmfV1Record[];
+  markdown?: string;
 }
 
 export interface ContextPack {

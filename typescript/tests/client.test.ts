@@ -742,4 +742,171 @@ describe("CloudClient", () => {
       "req-77",
     );
   });
+
+  it("forwards optional space slug on remember, recall, getContext, and evaluateAction", async () => {
+    const seen: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+        string,
+        unknown
+      >;
+      seen.push({ path: url.pathname, body });
+      if (url.pathname === "/v1/remember") {
+        return new Response(
+          JSON.stringify({ memory, memory_version: 1, primary_wal_lsn: "0/1" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.pathname === "/v1/recall") {
+        return new Response(
+          JSON.stringify({ context: "shared fact", memories: [memory] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.pathname === "/v1/context") {
+        return new Response(
+          JSON.stringify({
+            context: "shared fact",
+            memories: [memory],
+            working_memories: [],
+            pending_confirmations: [],
+            relations: [],
+            experiential_memories: [],
+            counts: {
+              factual: 1,
+              working: 0,
+              pending_confirmations: 0,
+              relations: 0,
+              experiential: 0,
+            },
+            truncated: false,
+            omitted_counts: {},
+            memory_pressure: false,
+            eviction_candidates: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          decision_id: "54a81b8e-52bb-4e57-b4ac-ab78657e89d1",
+          outcome: "act",
+          memories: [memory],
+          pending_confirmation_ids: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const cdb = clientWith(fetchFn);
+    await cdb.remember("caller-1", "Use Vitest", {
+      source: "user_stated",
+      space: "eng-standards",
+    });
+    await cdb.recall("caller-1", "testing", { space: "eng-standards" });
+    await cdb.getContext("caller-1", {
+      query: "testing",
+      space: "eng-standards",
+    });
+    await cdb.evaluateAction("caller-1", "testing", {
+      entity: "repo",
+      attribute: "runner",
+      requireSlot: true,
+      space: "eng-standards",
+    });
+
+    expect(seen.map((entry) => entry.path)).toEqual([
+      "/v1/remember",
+      "/v1/recall",
+      "/v1/context",
+      "/v1/recall_for_action",
+    ]);
+    for (const entry of seen) {
+      expect(entry.body.space).toBe("eng-standards");
+    }
+
+    await expect(
+      cdb.recall("caller-1", "q", { space: "BAD SPACE!" }),
+    ).rejects.toThrow("space");
+  });
+
+  it("supports importMemories and exportMemories", async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            format_detected: "chatgpt",
+            imported: 1,
+            skipped: 0,
+            dry_run: false,
+            memory_ids: ["mem-1"],
+            items_preview: [
+              {
+                content: "Prefers TypeScript",
+                epistemic_source: "user_stated",
+                confidence: 1,
+                entity: null,
+                attribute: null,
+                action_relevant: false,
+                confirmed: false,
+                expires_at: null,
+              },
+            ],
+            memory_version: 5,
+            primary_wal_lsn: "1A/2B",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            schema: "cmf/v1",
+            format: "markdown",
+            user_id: "caller-1",
+            exported_at: "2026-12-12T00:00:00Z",
+            count: 1,
+            counts: { factual: 1, working: 0, relations: 0 },
+            markdown: "# MEMORY.md\n\n- Prefers TypeScript\n",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ) as unknown as typeof fetch;
+
+    const cdb = clientWith(fetchFn);
+    const imported = await cdb.importMemories(
+      "caller-1",
+      { memories: [{ content: "Prefers TypeScript" }] },
+      {
+        format: "chatgpt",
+        ttlSeconds: 3600,
+        idempotencyKey: "import-ts-0001",
+      },
+    );
+    expect(imported.format_detected).toBe("chatgpt");
+    expect(imported.imported).toBe(1);
+    expect(imported.memory_ids).toEqual(["mem-1"]);
+
+    const exported = await cdb.exportMemories("caller-1", {
+      format: "markdown",
+      includeWorking: true,
+    });
+    expect(exported.format).toBe("markdown");
+    expect(exported.count).toBe(1);
+    expect(exported.markdown).toContain("Prefers TypeScript");
+
+    const [importUrl, importInit] = vi.mocked(fetchFn).mock
+      .calls[0] as unknown as [URL, RequestInit];
+    expect(importUrl.pathname).toBe("/v1/memories/import");
+    expect(
+      (importInit.headers as Record<string, string>)["idempotency-key"],
+    ).toBe("import-ts-0001");
+
+    const [exportUrl, exportInit] = vi.mocked(fetchFn).mock
+      .calls[1] as unknown as [URL, RequestInit];
+    expect(exportUrl.pathname).toBe("/v1/memories/export");
+    expect(JSON.parse(String(exportInit.body)).format).toBe("markdown");
+  });
 });
