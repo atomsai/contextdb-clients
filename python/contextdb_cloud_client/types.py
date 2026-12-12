@@ -10,6 +10,13 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 EpistemicSource = Literal["user_stated", "agent_inferred", "third_party"]
+PortableImportFormat = Literal[
+    "auto", "cmf_v1", "chatgpt", "claude", "mem0", "markdown"
+]
+PortableDetectedFormat = Literal[
+    "cmf_v1", "chatgpt", "claude", "mem0", "markdown"
+]
+PortableExportFormat = Literal["cmf_v1", "markdown"]
 EvolutionOperation = Literal["add", "update", "delete", "noop"]
 EvolutionOutcome = Literal["added", "updated", "deleted", "noop", "contested"]
 FormationMode = Literal["propose", "commit"]
@@ -1519,4 +1526,143 @@ class ContextPack:
             eviction_candidates=[
                 str(item_id) for item_id in data.get("eviction_candidates") or []
             ],
+        )
+
+
+@dataclass(frozen=True)
+class MemoriesImportPreviewItem:
+    content: str
+    epistemic_source: EpistemicSource
+    confidence: float
+    entity: str | None
+    attribute: str | None
+    action_relevant: bool | None
+    confirmed: bool
+    expires_at: str | None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> MemoriesImportPreviewItem:
+        return cls(
+            content=str(data["content"]),
+            epistemic_source=cast(
+                EpistemicSource,
+                _enum_string(
+                    data["epistemic_source"],
+                    "epistemic_source",
+                    _EPISTEMIC_SOURCES,
+                ),
+            ),
+            confidence=float(data["confidence"]),
+            entity=data.get("entity"),
+            attribute=data.get("attribute"),
+            action_relevant=data.get("action_relevant"),
+            confirmed=bool(data["confirmed"]),
+            expires_at=data.get("expires_at"),
+        )
+
+
+@dataclass(frozen=True)
+class MemoriesImportResponse:
+    format_detected: PortableDetectedFormat
+    imported: int
+    skipped: int
+    dry_run: bool
+    memory_ids: list[str]
+    items_preview: list[MemoriesImportPreviewItem]
+    memory_version: int | None = None
+    primary_wal_lsn: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> MemoriesImportResponse:
+        return cls(
+            format_detected=cast(PortableDetectedFormat, str(data["format_detected"])),
+            imported=int(data["imported"]),
+            skipped=int(data["skipped"]),
+            dry_run=bool(data["dry_run"]),
+            memory_ids=[str(mid) for mid in data.get("memory_ids") or []],
+            items_preview=[
+                MemoriesImportPreviewItem.from_dict(item)
+                for item in data.get("items_preview") or []
+            ],
+            memory_version=(
+                int(data["memory_version"])
+                if data.get("memory_version") is not None
+                else None
+            ),
+            primary_wal_lsn=data.get("primary_wal_lsn"),
+        )
+
+
+@dataclass(frozen=True)
+class CmfV1Record:
+    schema: str
+    kind: Literal["factual", "working", "relation"]
+    id: str
+    content: str
+    epistemic_source: str
+    confidence: float
+    entity: str | None
+    attribute: str | None
+    action_relevant: bool
+    confirmed: bool
+    created_at: str
+    expires_at: str | None
+    session_id: str | None = None
+    block_key: str | None = None
+    pinned: bool | None = None
+    subject_entity: str | None = None
+    relation: str | None = None
+    object_entity: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CmfV1Record:
+        return cls(
+            schema=str(data["schema"]),
+            kind=cast(Literal["factual", "working", "relation"], str(data["kind"])),
+            id=str(data["id"]),
+            content=str(data["content"]),
+            epistemic_source=str(data["epistemic_source"]),
+            confidence=float(data["confidence"]),
+            entity=data.get("entity"),
+            attribute=data.get("attribute"),
+            action_relevant=bool(data["action_relevant"]),
+            confirmed=bool(data["confirmed"]),
+            created_at=str(data["created_at"]),
+            expires_at=data.get("expires_at"),
+            session_id=data.get("session_id"),
+            block_key=data.get("block_key"),
+            pinned=data.get("pinned"),
+            subject_entity=data.get("subject_entity"),
+            relation=data.get("relation"),
+            object_entity=data.get("object_entity"),
+        )
+
+
+@dataclass(frozen=True)
+class MemoriesExportResponse:
+    schema: str
+    format: PortableExportFormat
+    user_id: str
+    exported_at: str
+    count: int
+    counts: dict[str, int]
+    jsonl: str | None = None
+    records: list[CmfV1Record] = field(default_factory=list)
+    markdown: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> MemoriesExportResponse:
+        return cls(
+            schema=str(data["schema"]),
+            format=cast(PortableExportFormat, str(data["format"])),
+            user_id=str(data["user_id"]),
+            exported_at=str(data["exported_at"]),
+            count=int(data["count"]),
+            counts={str(k): int(v) for k, v in (data.get("counts") or {}).items()},
+            jsonl=data.get("jsonl"),
+            records=[
+                CmfV1Record.from_dict(record)
+                for record in data.get("records") or []
+            ],
+            markdown=data.get("markdown"),
         )

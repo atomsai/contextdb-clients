@@ -33,7 +33,11 @@ from contextdb_cloud_client.types import (
     FormationMode,
     FormationResponse,
     Health,
+    MemoriesExportResponse,
+    MemoriesImportResponse,
     Memory,
+    PortableExportFormat,
+    PortableImportFormat,
     ReadConsistency,
     Ready,
     RecallResult,
@@ -48,6 +52,7 @@ from contextdb_cloud_client.types import (
 
 _USER_ID = re.compile(r"^[A-Za-z0-9._:@+\-]{1,128}$")
 _SOURCE_ID = _USER_ID
+_SPACE_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{1,62}$")
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:\-]{8,128}$")
 _FORMATION_JOB_ID = re.compile(r"^frm_[a-f0-9]{32}$")
 _METADATA_KEY = re.compile(r"^[A-Za-z0-9._:\-]{1,128}$")
@@ -55,6 +60,10 @@ _EVOLUTION_OPERATIONS = frozenset(("add", "update", "delete", "noop"))
 _EPISTEMIC_SOURCES = frozenset(("user_stated", "agent_inferred", "third_party"))
 _FORMATION_MODES = frozenset(("propose", "commit"))
 _FORMATION_SPEAKERS = frozenset(("user", "agent", "third_party"))
+_PORTABLE_IMPORT_FORMATS = frozenset(
+    ("auto", "cmf_v1", "chatgpt", "claude", "mem0", "markdown")
+)
+_PORTABLE_EXPORT_FORMATS = frozenset(("cmf_v1", "markdown"))
 
 
 def _validate_opaque(
@@ -324,6 +333,7 @@ class CloudClient:
         attribute: str | None = None,
         ttl_seconds: int | None = None,
         expires_at: str | None = None,
+        space: str | None = None,
         request_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> Memory:
@@ -341,6 +351,8 @@ class CloudClient:
             body["ttl_seconds"] = ttl_seconds
         if expires_at is not None:
             body["expires_at"] = expires_at
+        if space is not None:
+            body["space"] = _validate_opaque(space, "space", pattern=_SPACE_SLUG)
         data = await self._call(
             "POST",
             "/v1/remember",
@@ -578,6 +590,7 @@ class CloudClient:
         min_memory_version: int | None = None,
         min_primary_wal_lsn: str | None = None,
         read_consistency: ReadConsistency = "default",
+        space: str | None = None,
         request_id: str | None = None,
     ) -> RecallResult:
         """Recall memories for grounding, with injection-guarded context."""
@@ -592,6 +605,8 @@ class CloudClient:
             body["min_primary_wal_lsn"] = min_primary_wal_lsn
         if read_consistency != "default":
             body["read_consistency"] = read_consistency
+        if space is not None:
+            body["space"] = _validate_opaque(space, "space", pattern=_SPACE_SLUG)
         data = await self._call("POST", "/v1/recall", json=body, request_id=request_id)
         return RecallResult(
             context=str(data["context"]),
@@ -604,6 +619,7 @@ class CloudClient:
         query: str,
         *,
         top_k: int = 5,
+        space: str | None = None,
         request_id: str | None = None,
     ) -> list[Memory]:
         """Compatibility helper returning trusted memory only.
@@ -611,10 +627,13 @@ class CloudClient:
         Use :meth:`evaluate_action` when the host will report an execution
         receipt.
         """
+        body: dict[str, Any] = {"user_id": user_id, "query": query, "top_k": top_k}
+        if space is not None:
+            body["space"] = _validate_opaque(space, "space", pattern=_SPACE_SLUG)
         data = await self._call(
             "POST",
             "/v1/recall_for_action",
-            json={"user_id": user_id, "query": query, "top_k": top_k},
+            json=body,
             request_id=request_id,
         )
         return [Memory.from_dict(memory) for memory in data["memories"]]
@@ -628,6 +647,7 @@ class CloudClient:
         entity: str | None = None,
         attribute: str | None = None,
         require_slot: bool = False,
+        space: str | None = None,
         request_id: str | None = None,
     ) -> ActionDecision:
         """Return the durable action decision and its receipt target."""
@@ -638,6 +658,8 @@ class CloudClient:
             body["attribute"] = attribute
         if require_slot:
             body["require_slot"] = True
+        if space is not None:
+            body["space"] = _validate_opaque(space, "space", pattern=_SPACE_SLUG)
         data = await self._call(
             "POST",
             "/v1/recall_for_action",
@@ -778,6 +800,7 @@ class CloudClient:
         min_memory_version: int | None = None,
         min_primary_wal_lsn: str | None = None,
         read_consistency: ReadConsistency = "default",
+        space: str | None = None,
         request_id: str | None = None,
     ) -> ContextPack:
         """Assemble one turn-start context continuity bundle for a user."""
@@ -805,6 +828,8 @@ class CloudClient:
         body.update({k: v for k, v in optional.items() if v is not None})
         if read_consistency != "default":
             body["read_consistency"] = read_consistency
+        if space is not None:
+            body["space"] = _validate_opaque(space, "space", pattern=_SPACE_SLUG)
         data = await self._call("POST", "/v1/context", json=body, request_id=request_id)
         return ContextPack.from_dict(data)
 
@@ -1127,3 +1152,68 @@ class CloudClient:
             request_id=request_id,
         )
         return [TimelineEvent.from_dict(event) for event in data["events"]]
+
+    async def import_memories(
+        self,
+        user_id: str,
+        payload: str | dict[str, Any] | list[Any],
+        *,
+        format: PortableImportFormat = "auto",
+        default_source: EpistemicSource = "user_stated",
+        ttl_seconds: int | None = None,
+        dry_run: bool = False,
+        request_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> MemoriesImportResponse:
+        """Import portable memories (cmf/v1, ChatGPT, Claude, Mem0, or Markdown)."""
+        _validate_opaque(user_id, "user_id", pattern=_USER_ID)
+        _validate_choice(format, "format", _PORTABLE_IMPORT_FORMATS)
+        _validate_choice(default_source, "default_source", _EPISTEMIC_SOURCES)
+        if ttl_seconds is not None:
+            _validate_integer(ttl_seconds, "ttl_seconds", minimum=60, maximum=315_360_000)
+        body: dict[str, Any] = {
+            "user_id": user_id,
+            "format": format,
+            "payload": payload,
+            "default_source": default_source,
+            "dry_run": bool(dry_run),
+        }
+        if ttl_seconds is not None:
+            body["ttl_seconds"] = ttl_seconds
+        data = await self._call(
+            "POST",
+            "/v1/memories/import",
+            json=body,
+            request_id=request_id,
+            idempotency_key=idempotency_key,
+        )
+        return MemoriesImportResponse.from_dict(data)
+
+    async def export_memories(
+        self,
+        user_id: str,
+        *,
+        format: PortableExportFormat = "cmf_v1",
+        include_working: bool = True,
+        include_archived: bool = False,
+        request_id: str | None = None,
+    ) -> MemoriesExportResponse:
+        """Export a scoped user memory partition as cmf/v1 JSONL or Markdown."""
+        _validate_opaque(user_id, "user_id", pattern=_USER_ID)
+        _validate_choice(format, "format", _PORTABLE_EXPORT_FORMATS)
+        body: dict[str, Any] = {
+            "user_id": user_id,
+            "format": format,
+            "include_working": bool(include_working),
+            "include_archived": bool(include_archived),
+        }
+        data = await self._call(
+            "POST",
+            "/v1/memories/export",
+            json=body,
+            request_id=request_id,
+        )
+        return MemoriesExportResponse.from_dict(data)
+
+
+ContextDBCloudClient = CloudClient

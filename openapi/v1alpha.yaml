@@ -255,6 +255,13 @@ paths:
       tags: [memory]
       summary: Store one memory
       operationId: remember
+      x-payment-info:
+        intent: charge
+        method: stripe
+        methods: [stripe, tempo]
+        amount: "0.0005"
+        amount_micro_usd: 500
+        currency: USD
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -275,6 +282,7 @@ paths:
                 $ref: "#/components/schemas/RememberResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/PaymentRequired" }
         "403": { $ref: "#/components/responses/NotEntitled" }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
         "413": { $ref: "#/components/responses/PayloadTooLarge" }
@@ -469,6 +477,13 @@ paths:
       tags: [memory]
       summary: Recall memories for grounding
       operationId: recall
+      x-payment-info:
+        intent: charge
+        method: stripe
+        methods: [stripe, tempo]
+        amount: "0.0005"
+        amount_micro_usd: 500
+        currency: USD
       requestBody:
         required: true
         content:
@@ -484,6 +499,7 @@ paths:
                 $ref: "#/components/schemas/RecallResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/PaymentRequired" }
         "403": { $ref: "#/components/responses/NotEntitled" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/StoreUnavailable" }
@@ -500,6 +516,13 @@ paths:
         the result itself. Confirmation is one policy signal, not the only path
         to `act`, and it does not prove objective truth.
       operationId: recallForAction
+      x-payment-info:
+        intent: charge
+        method: stripe
+        methods: [stripe, tempo]
+        amount: "0.0005"
+        amount_micro_usd: 500
+        currency: USD
       requestBody:
         required: true
         content:
@@ -515,6 +538,7 @@ paths:
                 $ref: "#/components/schemas/RecallForActionResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/PaymentRequired" }
         "403": { $ref: "#/components/responses/NotEntitled" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/StoreUnavailable" }
@@ -743,6 +767,13 @@ paths:
         pending confirmations, and optional experiential trajectories into one
         token-budgeted, injection-demoted prompt block.
       operationId: getContext
+      x-payment-info:
+        intent: charge
+        method: stripe
+        methods: [stripe, tempo]
+        amount: "0.0005"
+        amount_micro_usd: 500
+        currency: USD
       requestBody:
         required: true
         content:
@@ -758,6 +789,7 @@ paths:
                 $ref: "#/components/schemas/ContextResponse"
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/PaymentRequired" }
         "403": { $ref: "#/components/responses/NotEntitled" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/StoreUnavailable" }
@@ -1022,6 +1054,68 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/StoreUnavailable" }
 
+  /v1/memories/import:
+    post:
+      tags: [memory]
+      summary: Import portable memories (cmf/v1, ChatGPT, Claude, Mem0, or Markdown)
+      operationId: importMemories
+      x-payment-info:
+        intent: charge
+        method: stripe
+        methods: [stripe, tempo]
+        amount: "0.0025"
+        amount_micro_usd: 2500
+        currency: USD
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemoriesImportRequest"
+      responses:
+        "200":
+          description: Portable memories imported or previewed
+          headers:
+            Idempotency-Replayed:
+              $ref: "#/components/headers/IdempotencyReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoriesImportResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/PaymentRequired" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
+  /v1/memories/export:
+    post:
+      tags: [memory]
+      summary: Export a user's scoped memory partition as cmf/v1 JSONL or Markdown
+      operationId: exportMemories
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MemoriesExportRequest"
+      responses:
+        "200":
+          description: Portable user memory export bundle
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoriesExportResponse"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotEntitled" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/StoreUnavailable" }
+
   /v1/timeline:
     post:
       tags: [memory]
@@ -1105,6 +1199,15 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Unauthenticated:
       description: Missing, malformed, unknown, or revoked API key
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    PaymentRequired:
+      description: Machine Payments Protocol (MPP) HTTP 402 payment challenge
+      headers:
+        WWW-Authenticate:
+          description: Payment challenge header (`Payment id=..., realm=..., method=..., intent=..., request=...`)
+          schema: { type: string }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1326,6 +1429,10 @@ components:
         event_time: { type: string, format: date-time }
         ttl_seconds: { type: integer, minimum: 60, maximum: 315360000 }
         expires_at: { type: string, format: date-time }
+        space:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{1,62}$"
+          description: Optional project-scoped shared memory space slug.
       additionalProperties: false
       description: entity and attribute must be set together (400 otherwise).
 
@@ -1939,6 +2046,10 @@ components:
             to the read pool. `primary` always uses primary.
             `replica_fallback` waits briefly on the read pool, then retries
             against primary.
+        space:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{1,62}$"
+          description: Optional project-scoped shared memory space slug.
       additionalProperties: false
 
     RecallResponse:
@@ -1967,6 +2078,10 @@ components:
           type: boolean
           default: false
           description: Fail closed with 400 slot_required if entity and attribute are omitted
+        space:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{1,62}$"
+          description: Optional project-scoped shared memory space slug.
       additionalProperties: false
       description: >-
         Pass the entity and attribute the action needs, for example user and
@@ -2257,6 +2372,7 @@ components:
         min_memory_version: { type: [integer, "null"], minimum: 0 }
         min_primary_wal_lsn: { type: [string, "null"], pattern: "^[0-9A-Fa-f]+/[0-9A-Fa-f]+$" }
         read_consistency: { type: string, enum: [default, primary, replica_fallback], default: default }
+        space: { type: [string, "null"], pattern: "^[a-z0-9][a-z0-9_-]{1,62}$" }
       additionalProperties: false
 
     ContextResponse:
@@ -2557,6 +2673,138 @@ components:
         attribute: { type: [string, "null"], minLength: 1, maxLength: 200 }
         as_of: { type: [string, "null"], format: date-time }
         limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      additionalProperties: false
+
+    MemoriesImportRequest:
+      type: object
+      required: [user_id, payload]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        format:
+          type: string
+          enum: [auto, cmf_v1, chatgpt, claude, mem0, markdown]
+          default: auto
+        payload:
+          oneOf:
+            - { type: string }
+            - { type: object, additionalProperties: true }
+            - { type: array, items: {} }
+        default_source:
+          $ref: "#/components/schemas/EpistemicSource"
+        ttl_seconds:
+          type: [integer, "null"]
+          minimum: 60
+          maximum: 315360000
+        dry_run:
+          type: boolean
+          default: false
+      additionalProperties: false
+
+    MemoriesImportPreviewItem:
+      type: object
+      required: [content, epistemic_source, confidence, entity, attribute, action_relevant, confirmed, expires_at]
+      properties:
+        content: { type: string }
+        epistemic_source: { $ref: "#/components/schemas/EpistemicSource" }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        entity: { type: [string, "null"] }
+        attribute: { type: [string, "null"] }
+        action_relevant: { type: [boolean, "null"] }
+        confirmed: { type: boolean }
+        expires_at: { type: [string, "null"], format: date-time }
+      additionalProperties: false
+
+    MemoriesImportResponse:
+      type: object
+      required: [format_detected, imported, skipped, dry_run, memory_ids, items_preview]
+      properties:
+        format_detected: { type: string, enum: [cmf_v1, chatgpt, claude, mem0, markdown] }
+        imported: { type: integer, minimum: 0 }
+        skipped: { type: integer, minimum: 0 }
+        dry_run: { type: boolean }
+        memory_ids: { type: array, items: { type: string } }
+        items_preview:
+          type: array
+          items: { $ref: "#/components/schemas/MemoriesImportPreviewItem" }
+        memory_version: { type: integer, minimum: 0 }
+        primary_wal_lsn: { type: [string, "null"] }
+      additionalProperties: false
+
+    MemoriesExportRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id: { $ref: "#/components/schemas/UserId" }
+        format:
+          type: string
+          enum: [cmf_v1, markdown]
+          default: cmf_v1
+        include_working:
+          type: boolean
+          default: true
+        include_archived:
+          type: boolean
+          default: false
+      additionalProperties: false
+
+    CmfV1Record:
+      type: object
+      required:
+        - schema
+        - kind
+        - id
+        - content
+        - epistemic_source
+        - confidence
+        - entity
+        - attribute
+        - action_relevant
+        - confirmed
+        - created_at
+        - expires_at
+      properties:
+        schema: { type: string, const: "cmf/v1" }
+        kind: { type: string, enum: [factual, working, relation] }
+        id: { type: string }
+        content: { type: string }
+        epistemic_source: { type: string }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        entity: { type: [string, "null"] }
+        attribute: { type: [string, "null"] }
+        action_relevant: { type: boolean }
+        confirmed: { type: boolean }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+        session_id: { type: string }
+        block_key: { type: [string, "null"] }
+        pinned: { type: boolean }
+        subject_entity: { type: string }
+        relation: { type: string }
+        object_entity: { type: string }
+      additionalProperties: false
+
+    MemoriesExportResponse:
+      type: object
+      required: [schema, format, user_id, exported_at, count, counts]
+      properties:
+        schema: { type: string, const: "cmf/v1" }
+        format: { type: string, enum: [cmf_v1, markdown] }
+        user_id: { $ref: "#/components/schemas/UserId" }
+        exported_at: { type: string, format: date-time }
+        count: { type: integer, minimum: 0 }
+        counts:
+          type: object
+          required: [factual, working, relations]
+          properties:
+            factual: { type: integer, minimum: 0 }
+            working: { type: integer, minimum: 0 }
+            relations: { type: integer, minimum: 0 }
+          additionalProperties: false
+        jsonl: { type: string }
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/CmfV1Record" }
+        markdown: { type: string }
       additionalProperties: false
 
     TimelineRequest:

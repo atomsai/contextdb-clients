@@ -795,3 +795,184 @@ async def test_forget_requires_partition_confirmation() -> None:
     with pytest.raises(ValueError, match="confirmation=user_id"):
         await client.forget("caller-1", erase_partition=True)
     await client.close()
+
+
+async def test_space_parameter_forwarded_on_core_methods() -> None:
+    seen: list[tuple[str, dict[str, object]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode())
+        seen.append((request.url.path, body))
+        if request.url.path == "/v1/remember":
+            return httpx.Response(
+                200,
+                json={
+                    "memory": MEMORY,
+                    "memory_version": 1,
+                    "primary_wal_lsn": "0/1",
+                },
+            )
+        if request.url.path == "/v1/recall":
+            return httpx.Response(
+                200, json={"context": "team fact", "memories": [MEMORY]}
+            )
+        if request.url.path == "/v1/context":
+            return httpx.Response(
+                200,
+                json={
+                    "context": "team fact",
+                    "memories": [MEMORY],
+                    "working_memories": [],
+                    "pending_confirmations": [],
+                    "relations": [],
+                    "experiential_memories": [],
+                    "counts": {
+                        "factual": 1,
+                        "working": 0,
+                        "pending_confirmations": 0,
+                        "relations": 0,
+                        "experiential": 0,
+                    },
+                    "truncated": False,
+                    "omitted_counts": {},
+                    "memory_pressure": False,
+                    "eviction_candidates": [],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "decision_id": "54a81b8e-52bb-4e57-b4ac-ab78657e89d1",
+                "outcome": "act",
+                "memories": [MEMORY],
+                "pending_confirmation_ids": [],
+            },
+        )
+
+    client = CloudClient(
+        "http://127.0.0.1:8080",
+        api_key="cdb_test",
+        transport=httpx.MockTransport(handler),
+    )
+    await client.remember(
+        "caller-1", "Use ruff for linting", source="user_stated", space="eng-standards"
+    )
+    await client.recall("caller-1", "linting", space="eng-standards")
+    await client.get_context("caller-1", query="linting", space="eng-standards")
+    await client.evaluate_action(
+        "caller-1",
+        "linting",
+        entity="repo",
+        attribute="linter",
+        require_slot=True,
+        space="eng-standards",
+    )
+
+    assert [path for path, _ in seen] == [
+        "/v1/remember",
+        "/v1/recall",
+        "/v1/context",
+        "/v1/recall_for_action",
+    ]
+    assert all(body["space"] == "eng-standards" for _, body in seen)
+
+    with pytest.raises(ValueError, match="space"):
+        await client.recall("caller-1", "q", space="INVALID SPACE!")
+    await client.close()
+
+
+async def test_import_and_export_memories() -> None:
+    seen: list[tuple[str, dict[str, object], dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode())
+        seen.append((request.url.path, body, dict(request.headers)))
+        if request.url.path == "/v1/memories/import":
+            return httpx.Response(
+                200,
+                json={
+                    "format_detected": "chatgpt",
+                    "imported": 1,
+                    "skipped": 0,
+                    "dry_run": False,
+                    "memory_ids": ["mem-1"],
+                    "items_preview": [
+                        {
+                            "content": "Prefers Python 3.12",
+                            "epistemic_source": "user_stated",
+                            "confidence": 1.0,
+                            "entity": None,
+                            "attribute": None,
+                            "action_relevant": False,
+                            "confirmed": False,
+                            "expires_at": None,
+                        }
+                    ],
+                    "memory_version": 9,
+                    "primary_wal_lsn": "1A/2B",
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "schema": "cmf/v1",
+                "format": "cmf_v1",
+                "user_id": "caller-1",
+                "exported_at": "2026-12-12T00:00:00Z",
+                "count": 1,
+                "counts": {"factual": 1, "working": 0, "relations": 0},
+                "jsonl": '{"schema":"cmf/v1","kind":"factual"}\n',
+                "records": [
+                    {
+                        "schema": "cmf/v1",
+                        "kind": "factual",
+                        "id": "mem-1",
+                        "content": "Prefers Python 3.12",
+                        "epistemic_source": "user_stated",
+                        "confidence": 1.0,
+                        "entity": None,
+                        "attribute": None,
+                        "action_relevant": False,
+                        "confirmed": False,
+                        "created_at": "2026-12-12T00:00:00Z",
+                        "expires_at": None,
+                    }
+                ],
+            },
+        )
+
+    client = CloudClient(
+        "http://127.0.0.1:8080",
+        api_key="cdb_test",
+        transport=httpx.MockTransport(handler),
+    )
+    imported = await client.import_memories(
+        "caller-1",
+        {"memories": [{"content": "Prefers Python 3.12"}]},
+        format="chatgpt",
+        ttl_seconds=3600,
+        idempotency_key="import-batch-0001",
+    )
+    assert imported.format_detected == "chatgpt"
+    assert imported.imported == 1
+    assert imported.memory_ids == ["mem-1"]
+    assert imported.items_preview[0].content == "Prefers Python 3.12"
+    assert imported.memory_version == 9
+
+    exported = await client.export_memories(
+        "caller-1",
+        format="cmf_v1",
+        include_working=True,
+        include_archived=False,
+    )
+    assert exported.schema == "cmf/v1"
+    assert exported.count == 1
+    assert exported.counts["factual"] == 1
+    assert exported.records[0].id == "mem-1"
+
+    assert seen[0][0] == "/v1/memories/import"
+    assert seen[0][1]["ttl_seconds"] == 3600
+    assert seen[0][2]["idempotency-key"] == "import-batch-0001"
+    assert seen[1][0] == "/v1/memories/export"
+    assert seen[1][1]["format"] == "cmf_v1"
+    await client.close()
